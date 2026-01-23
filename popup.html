@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mod-uli</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <h1>🎨 Mod-uli</h1>
+      <p class="subtitle">Customize your Populi experience</p>
+    </header>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="main">Main</button>
+      <button class="tab-btn" data-tab="advanced">Advanced</button>
+    </div>
+
+    <div class="tab-content active" id="tab-main">
+      <div class="menu-section">
+        <h2>Theme Presets</h2>
+        <div class="theme-selector">
+          <button class="theme-nav-btn" id="themePrev" aria-label="Previous theme">‹</button>
+          <span class="theme-display" id="themeCurrent">Default</span>
+          <button class="theme-nav-btn" id="themeNext" aria-label="Next theme">›</button>
+        </div>
+      </div>
+
+      <div class="menu-section">
+        <h2>Saved Presets</h2>
+        <div class="preset-controls">
+          <select id="presetSelect" class="preset-select">
+            <option value="">-- Select a preset --</option>
+          </select>
+          <button id="loadPreset" class="load-preset-btn">Load</button>
+          <button id="deletePreset" class="delete-preset-btn" style="display: none;">Delete</button>
+        </div>
+      </div>
+
+      <div class="menu-section">
+        <h2>Save Preset</h2>
+        <div class="save-preset-controls">
+          <input type="text" id="presetName" class="preset-name-input" placeholder="Enter preset name">
+          <button id="savePreset" class="save-preset-btn">Save Preset</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-content" id="tab-advanced">
+      <div class="menu-section">
+        <h2>Colors</h2>
+        <div class="color-control">
+          <label for="headerColor">Header Background:</label>
+          <input type="color" id="headerColor" value="#F4F4F4">
+          <button class="reset-btn" data-reset="headerColor">Reset</button>
+        </div>
+        <div class="color-control">
+          <label for="headerTextColor">Header Text:</label>
+          <input type="color" id="headerTextColor" value="#0F111A">
+          <button class="reset-btn" data-reset="headerTextColor">Reset</button>
+        </div>
+        <div class="color-control">
+          <label for="backgroundColor">Page Background:</label>
+          <input type="color" id="backgroundColor">
+          <button class="reset-btn" data-reset="backgroundColor">Reset</button>
+        </div>
+        <div class="menu-section" style="margin-top: 15px; padding: 10px; background: #f0f0f0; border-radius: 6px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <h3 style="font-size: 14px; margin: 0; color: #555;">Background Image/GIF Upload</h3>
+            <div id="storageUsage" style="font-size: 10px; color: #888; cursor: pointer;" title="Click to see storage details">Storage: --</div>
+          </div>
+          <div class="font-upload-area" id="backgroundUploadArea" style="border: 2px dashed #ccc; border-radius: 6px; padding: 20px; text-align: center; cursor: pointer; background: white; transition: all 0.2s;">
+            <p style="margin: 0; color: #666; font-size: 12px;">Drop .jpg, .png, or .gif image here<br>or click to browse</p>
+            <input type="file" id="backgroundFileInput" accept=".jpg,.jpeg,.png,.gif,.webp" style="display: none;">
+          </div>
+          <div id="backgroundImageInfo" style="margin-top: 10px; font-size: 11px; color: #666;"></div>
+          <div style="margin-top: 10px;">
+            <label for="savedBackgroundImageSelect" style="font-size: 11px; color: #666; display: block; margin-bottom: 5px;">Or select from saved images:</label>
+            <select id="savedBackgroundImageSelect" style="width: 100%; padding: 5px; font-size: 11px; margin-bottom: 5px;">
+              <option value="">-- Select saved image --</option>
+            </select>
+          </div>
+          <button id="removeBackgroundImage" class="reset-btn" style="margin-top: 10px; display: none; width: 100%;">Remove Current Image</button>
+          <div style="margin-top: 10px; padding: 10px; background: white; border-radius: 6px; max-height: 150px; overflow-y: auto;">
+            <div style="font-size: 11px; color: #666; margin-bottom: 5px; font-weight: 600;">Saved Images:</div>
+            <div id="savedImagesList" style="font-size: 10px; color: #888;"></div>
+          </div>
+        </div>
+        <div class="menu-section" style="margin-top: 15px; padding: 10px; background: #f0f0f0; border-radius: 6px;">
+          <h3 style="font-size: 14px; margin-bottom: 10px; color: #555;">Background Music</h3>
+          <div class="font-upload-area" id="musicUploadArea" style="border: 2px dashed #ccc; border-radius: 6px; padding: 15px; text-align: center; cursor: pointer; background: white; transition: all 0.2s; margin-bottom: 10px;">
+            <p style="margin: 0; color: #666; font-size: 12px;">Drop .mp3, .wav, .ogg, or .m4a file here<br>or click to browse</p>
+            <input type="file" id="musicFileInput" accept=".mp3,.wav,.ogg,.m4a" style="display: none;">
+          </div>
+          <div id="musicInfo" style="margin-top: 10px; font-size: 11px; color: #666; margin-bottom: 10px;"></div>
+          <div id="musicControls">
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
+              <label for="musicToggle" style="font-size: 12px; color: #555; flex: 1; cursor: pointer;">Play Music:</label>
+              <label for="musicToggle" style="position: relative; display: inline-block; width: 50px; height: 24px; cursor: pointer;">
+                <input type="checkbox" id="musicToggle">
+                <span id="musicToggleSlider"></span>
+                <span id="musicToggleThumb"></span>
+              </label>
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
+              <label for="musicVolume" style="font-size: 11px; color: #666; flex: 1;">Volume:</label>
+              <input type="range" id="musicVolume" min="0" max="100" value="50" style="flex: 2;">
+              <span id="musicVolumeValue" style="font-size: 11px; color: #667eea; min-width: 35px; text-align: right;">50%</span>
+            </div>
+            <button id="removeMusic" class="reset-btn" style="width: 100%; padding: 8px; background: #ff4757; color: white; border: none;">Remove Current Music</button>
+          </div>
+          <div style="margin-top: 10px; padding: 10px; background: white; border-radius: 6px; max-height: 150px; overflow-y: auto;">
+            <div style="font-size: 11px; color: #666; margin-bottom: 5px; font-weight: 600;">Saved Music:</div>
+            <div id="savedMusicList" style="font-size: 10px; color: #888;"></div>
+          </div>
+        </div>
+        <div class="menu-section" style="margin-top: 15px; padding: 10px; background: #f0f0f0; border-radius: 6px;">
+          <h3 style="font-size: 14px; margin-bottom: 10px; color: #555;">Click Sound Effect</h3>
+          <div class="font-upload-area" id="clickSoundUploadArea" style="border: 2px dashed #ccc; border-radius: 6px; padding: 15px; text-align: center; cursor: pointer; background: white; transition: all 0.2s; margin-bottom: 10px;">
+            <p style="margin: 0; color: #666; font-size: 12px;">Drop .mp3, .wav, .ogg, or .m4a file here<br>or click to browse</p>
+            <input type="file" id="clickSoundFileInput" accept=".mp3,.wav,.ogg,.m4a" style="display: none;">
+          </div>
+          <div id="clickSoundInfo" style="margin-top: 10px; font-size: 11px; color: #666; margin-bottom: 10px;"></div>
+          <div id="clickSoundControls" style="display: none;">
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
+              <label for="clickSoundToggle" style="font-size: 12px; color: #555; flex: 1; cursor: pointer;">Enable Click Sound:</label>
+              <label for="clickSoundToggle" style="position: relative; display: inline-block; width: 50px; height: 24px; cursor: pointer;">
+                <input type="checkbox" id="clickSoundToggle">
+                <span id="clickSoundToggleSlider"></span>
+                <span id="clickSoundToggleThumb"></span>
+              </label>
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
+              <label for="clickSoundVolume" style="font-size: 11px; color: #666; flex: 1;">Volume:</label>
+              <input type="range" id="clickSoundVolume" min="0" max="100" value="50" style="flex: 2;">
+              <span id="clickSoundVolumeValue" style="font-size: 11px; color: #667eea; min-width: 35px; text-align: right;">50%</span>
+            </div>
+            <button id="removeClickSound" class="reset-btn" style="width: 100%; padding: 8px; background: #ff4757; color: white; border: none;">Remove Click Sound</button>
+          </div>
+        </div>
+        <div class="color-control">
+          <label for="textColor">Text Color:</label>
+          <input type="color" id="textColor">
+          <button class="reset-btn" data-reset="textColor">Reset</button>
+        </div>
+        <div class="color-control">
+          <label for="accentColor">Accent Color:</label>
+          <input type="color" id="accentColor" value="#FF0000">
+          <button class="reset-btn" data-reset="accentColor">Reset</button>
+        </div>
+        <div class="color-control">
+          <label for="headerTabColor">Header Tabs (Home, Profile, etc.):</label>
+          <input type="color" id="headerTabColor" value="#FF0000">
+          <button class="reset-btn" data-reset="headerTabColor">Reset</button>
+        </div>
+        <div class="color-control">
+          <label for="courseLinkColor">Course Links (e.g., INF 1110):</label>
+          <input type="color" id="courseLinkColor">
+          <button class="reset-btn" data-reset="courseLinkColor">Reset</button>
+        </div>
+        <div class="color-control">
+          <label for="accountBarBackgroundColor">Account Bar Background:</label>
+          <input type="color" id="accountBarBackgroundColor">
+          <button class="reset-btn" data-reset="accountBarBackgroundColor">Reset</button>
+        </div>
+        <div class="color-control">
+          <label for="accountBarTextColor">Account Bar Text/Links:</label>
+          <input type="color" id="accountBarTextColor">
+          <button class="reset-btn" data-reset="accountBarTextColor">Reset</button>
+        </div>
+        <div class="color-control">
+          <label for="secondaryTextColor">Secondary Text (Profile, Contact, Control Tabs, etc.):</label>
+          <input type="color" id="secondaryTextColor">
+          <button class="reset-btn" data-reset="secondaryTextColor">Reset</button>
+        </div>
+        <div class="color-control">
+          <label for="fillInsColor">Fill Ins (Table Rows):</label>
+          <input type="color" id="fillInsColor">
+          <button class="reset-btn" data-reset="fillInsColor">Reset</button>
+        </div>
+        <div class="color-control">
+          <label for="buttonDropdownColor">Buttons & Dropdowns:</label>
+          <input type="color" id="buttonDropdownColor">
+          <button class="reset-btn" data-reset="buttonDropdownColor">Reset</button>
+        </div>
+        <div class="color-control">
+          <label for="alertErrorColor">Alerts & Errors:</label>
+          <input type="color" id="alertErrorColor">
+          <button class="reset-btn" data-reset="alertErrorColor">Reset</button>
+        </div>
+      </div>
+
+      <div class="menu-section">
+        <h2>Typography</h2>
+        <div class="control-group">
+          <label for="headerTextFont">Header Text Font (University Name):</label>
+          <select id="headerTextFont">
+            <option value="">Use Main Font</option>
+            <optgroup label="Sans-Serif">
+              <option value="'Inter', sans-serif">Inter</option>
+              <option value="'Roboto', sans-serif">Roboto</option>
+              <option value="'Open Sans', sans-serif">Open Sans</option>
+              <option value="'Montserrat', sans-serif">Montserrat</option>
+              <option value="'Poppins', sans-serif">Poppins</option>
+              <option value="'Lato', sans-serif">Lato</option>
+              <option value="'Nunito', sans-serif">Nunito</option>
+              <option value="'Raleway', sans-serif">Raleway</option>
+              <option value="'Source Sans Pro', sans-serif">Source Sans Pro</option>
+              <option value="'Ubuntu', sans-serif">Ubuntu</option>
+              <option value="'Work Sans', sans-serif">Work Sans</option>
+              <option value="'Comfortaa', sans-serif">Comfortaa</option>
+              <option value="'Quicksand', sans-serif">Quicksand</option>
+              <option value="'Rubik', sans-serif">Rubik</option>
+              <option value="'Fira Sans', sans-serif">Fira Sans</option>
+            </optgroup>
+            <optgroup label="Serif">
+              <option value="'Merriweather', serif">Merriweather</option>
+              <option value="'Georgia', serif">Georgia</option>
+              <option value="'Lora', serif">Lora</option>
+              <option value="'Playfair Display', serif">Playfair Display</option>
+              <option value="'Crimson Text', serif">Crimson Text</option>
+              <option value="'Libre Baskerville', serif">Libre Baskerville</option>
+              <option value="'PT Serif', serif">PT Serif</option>
+            </optgroup>
+            <optgroup label="Monospace">
+              <option value="'Courier New', monospace">Courier New</option>
+              <option value="'Fira Code', monospace">Fira Code</option>
+              <option value="'Source Code Pro', monospace">Source Code Pro</option>
+              <option value="'Roboto Mono', monospace">Roboto Mono</option>
+            </optgroup>
+            <optgroup label="Display">
+              <option value="'Oswald', sans-serif">Oswald</option>
+              <option value="'Bebas Neue', sans-serif">Bebas Neue</option>
+              <option value="'Righteous', sans-serif">Righteous</option>
+              <option value="'Bangers', sans-serif">Bangers</option>
+            </optgroup>
+            <optgroup label="Local Fonts">
+              <option value="'Alpha Sapphire OTF', sans-serif">Alpha Sapphire OTF</option>
+            </optgroup>
+            <optgroup label="Fun">
+              <option value="'Comic Sans MS', cursive">Comic Sans</option>
+            </optgroup>
+          </select>
+        </div>
+        <div class="menu-section" style="margin-bottom: 15px; padding: 10px; background: #f0f0f0; border-radius: 6px;">
+          <h3 style="font-size: 14px; margin-bottom: 10px; color: #555;">Custom Font Upload</h3>
+          <div class="font-upload-area" id="fontUploadArea" style="border: 2px dashed #ccc; border-radius: 6px; padding: 20px; text-align: center; cursor: pointer; background: white; transition: all 0.2s;">
+            <p style="margin: 0; color: #666; font-size: 12px;">Drop .otf or .ttf font file here<br>or click to browse</p>
+            <input type="file" id="fontFileInput" accept=".otf,.ttf,.woff,.woff2" style="display: none;">
+          </div>
+          <div id="customFontsList" style="margin-top: 10px;"></div>
+        </div>
+        <div class="control-group">
+          <label for="fontFamily">Font Family:</label>
+          <select id="fontFamily">
+            <option value="">Default</option>
+            <optgroup label="Sans-Serif">
+              <option value="'Inter', sans-serif">Inter</option>
+              <option value="'Roboto', sans-serif">Roboto</option>
+              <option value="'Open Sans', sans-serif">Open Sans</option>
+              <option value="'Montserrat', sans-serif">Montserrat</option>
+              <option value="'Poppins', sans-serif">Poppins</option>
+              <option value="'Lato', sans-serif">Lato</option>
+              <option value="'Nunito', sans-serif">Nunito</option>
+              <option value="'Raleway', sans-serif">Raleway</option>
+              <option value="'Source Sans Pro', sans-serif">Source Sans Pro</option>
+              <option value="'Ubuntu', sans-serif">Ubuntu</option>
+              <option value="'Work Sans', sans-serif">Work Sans</option>
+              <option value="'Comfortaa', sans-serif">Comfortaa</option>
+              <option value="'Quicksand', sans-serif">Quicksand</option>
+              <option value="'Rubik', sans-serif">Rubik</option>
+              <option value="'Fira Sans', sans-serif">Fira Sans</option>
+            </optgroup>
+            <optgroup label="Serif">
+              <option value="'Merriweather', serif">Merriweather</option>
+              <option value="'Georgia', serif">Georgia</option>
+              <option value="'Lora', serif">Lora</option>
+              <option value="'Playfair Display', serif">Playfair Display</option>
+              <option value="'Crimson Text', serif">Crimson Text</option>
+              <option value="'Libre Baskerville', serif">Libre Baskerville</option>
+              <option value="'PT Serif', serif">PT Serif</option>
+            </optgroup>
+            <optgroup label="Monospace">
+              <option value="'Courier New', monospace">Courier New</option>
+              <option value="'Fira Code', monospace">Fira Code</option>
+              <option value="'Source Code Pro', monospace">Source Code Pro</option>
+              <option value="'Roboto Mono', monospace">Roboto Mono</option>
+            </optgroup>
+            <optgroup label="Display">
+              <option value="'Oswald', sans-serif">Oswald</option>
+              <option value="'Bebas Neue', sans-serif">Bebas Neue</option>
+              <option value="'Righteous', sans-serif">Righteous</option>
+              <option value="'Bangers', sans-serif">Bangers</option>
+            </optgroup>
+            <optgroup label="Local Fonts">
+              <option value="'Alpha Sapphire OTF', sans-serif">Alpha Sapphire OTF</option>
+            </optgroup>
+            <optgroup label="Fun">
+              <option value="'Comic Sans MS', cursive">Comic Sans</option>
+            </optgroup>
+          </select>
+        </div>
+        <div class="control-group">
+          <label for="fontSize">Font Size:</label>
+          <input type="range" id="fontSize" min="12" max="20" value="14">
+          <span id="fontSizeValue">14px</span>
+        </div>
+      </div>
+
+      <div class="menu-section">
+        <h2>Layout</h2>
+        <div class="control-group">
+          <label for="borderRadius">Border Radius:</label>
+          <input type="range" id="borderRadius" min="0" max="20" value="0">
+          <span id="borderRadiusValue">0px</span>
+        </div>
+        <div class="control-group">
+          <label for="spacing">Spacing:</label>
+          <input type="range" id="spacing" min="5" max="30" value="10">
+          <span id="spacingValue">10px</span>
+        </div>
+      </div>
+
+      <div class="menu-section">
+        <button id="resetAll" class="reset-all-btn">Reset All Settings</button>
+      </div>
+    </div>
+
+    <div class="status-message" id="statusMessage"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

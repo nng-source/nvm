@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Icon Generator for Mod-uli</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 800px;
+      margin: 50px auto;
+      padding: 20px;
+      background: #f5f5f5;
+    }
+    .container {
+      background: white;
+      padding: 30px;
+      border-radius: 10px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+    }
+    h1 {
+      color: #667eea;
+    }
+    canvas {
+      border: 1px solid #ddd;
+      margin: 10px;
+      display: block;
+    }
+    button {
+      background: #667eea;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 16px;
+      margin: 10px 5px;
+    }
+    button:hover {
+      background: #5568d3;
+    }
+    .icon-group {
+      margin: 20px 0;
+      padding: 15px;
+      background: #f8f9fa;
+      border-radius: 5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🎨 Mod-uli Icon Generator</h1>
+    <p>Click the buttons below to generate and download the required icon files.</p>
+    
+    <div class="icon-group">
+      <h3>16x16 Icon</h3>
+      <canvas id="icon16" width="16" height="16"></canvas>
+      <button onclick="downloadIcon('icon16', 16)">Download icon16.png</button>
+    </div>
+    
+    <div class="icon-group">
+      <h3>48x48 Icon</h3>
+      <canvas id="icon48" width="48" height="48"></canvas>
+      <button onclick="downloadIcon('icon48', 48)">Download icon48.png</button>
+    </div>
+    
+    <div class="icon-group">
+      <h3>128x128 Icon</h3>
+      <canvas id="icon128" width="128" height="128"></canvas>
+      <button onclick="downloadIcon('icon128', 128)">Download icon128.png</button>
+    </div>
+    
+    <div style="margin-top: 30px;">
+      <button onclick="downloadAll()" style="background: #2ed573; font-size: 18px; padding: 15px 30px;">Download All Icons</button>
+    </div>
+  </div>
+
+  <script>
+    function drawIcon(canvasId, size) {
+      const canvas = document.getElementById(canvasId);
+      const ctx = canvas.getContext('2d');
+      
+      // Gradient background
+      const gradient = ctx.createLinearGradient(0, 0, size, size);
+      gradient.addColorStop(0, '#667eea');
+      gradient.addColorStop(1, '#764ba2');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, size, size);
+      
+      // Draw paintbrush/palette icon
+      ctx.fillStyle = 'white';
+      ctx.strokeStyle = 'white';
+      ctx.lineWidth = Math.max(1, size / 32);
+      
+      // Draw a simple paintbrush icon
+      const centerX = size / 2;
+      const centerY = size / 2;
+      const brushSize = size * 0.4;
+      
+      // Brush handle
+      ctx.beginPath();
+      ctx.moveTo(centerX - brushSize * 0.3, centerY - brushSize * 0.2);
+      ctx.lineTo(centerX + brushSize * 0.3, centerY + brushSize * 0.2);
+      ctx.lineWidth = Math.max(2, size / 16);
+      ctx.stroke();
+      
+      // Brush tip (circle)
+      ctx.beginPath();
+      ctx.arc(centerX + brushSize * 0.2, centerY + brushSize * 0.3, brushSize * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      
+      // Small decorative dots
+      ctx.beginPath();
+      ctx.arc(centerX - brushSize * 0.4, centerY - brushSize * 0.3, size * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(centerX + brushSize * 0.1, centerY - brushSize * 0.4, size * 0.06, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    
+    function downloadIcon(canvasId, size) {
+      const canvas = document.getElementById(canvasId);
+      canvas.toBlob(function(blob) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = canvasId + '.png';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      });
+    }
+    
+    function downloadAll() {
+      setTimeout(() => downloadIcon('icon16', 16), 100);
+      setTimeout(() => downloadIcon('icon48', 48), 300);
+      setTimeout(() => downloadIcon('icon128', 128), 500);
+    }
+    
+    // Draw all icons on page load
+    window.onload = function() {
+      drawIcon('icon16', 16);
+      drawIcon('icon48', 48);
+      drawIcon('icon128', 128);
+    };
+  </script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Mod-uli",
+  "version": "1.0.0",
+  "description": "Customize the aesthetics of the Populi website with multiple theme options",
+  "permissions": [
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://*.populi.co/*",
+    "https://*.populiweb.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.populi.co/*",
+        "https://*.populiweb.com/*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}
