@@ -57,6 +57,7 @@
       'accentColor',
       'headerTabColor',
       'courseLinkColor',
+      'linkColor',
       'accountBarBackgroundColor',
       'accountBarTextColor',
       'secondaryTextColor',
@@ -1043,6 +1044,36 @@
         `;
       }
 
+      // Custom link color (general links)
+      if (result.linkColor) {
+        css += `
+          /* General links - exclude header tabs, course links, and account bar elements */
+          a:not(.js-header-tab):not(.js-header-tab *):not([href*="courseofferings"].remote_nav):not(.remote_nav[href*="courseofferings"]):not(.account_bar_icon):not(.fa-language):not(.show_dropdown):not(.dd-wrap *):not(#account *) {
+            color: ${result.linkColor} !important;
+          }
+          a:not(.js-header-tab):not(.js-header-tab *):not([href*="courseofferings"].remote_nav):not(.remote_nav[href*="courseofferings"]):not(.account_bar_icon):not(.fa-language):not(.show_dropdown):not(.dd-wrap *):not(#account *):hover {
+            color: ${result.linkColor} !important;
+            opacity: 0.8;
+          }
+          /* Dialog links specifically */
+          a.dialog, a[class*="dialog"] {
+            color: ${result.linkColor} !important;
+          }
+          a.dialog:hover, a[class*="dialog"]:hover {
+            color: ${result.linkColor} !important;
+            opacity: 0.8;
+          }
+          /* Calendar event links */
+          a[href*="eventmanager"], a[href*="calendar"]:not(.js-header-tab) {
+            color: ${result.linkColor} !important;
+          }
+          a[href*="eventmanager"]:hover, a[href*="calendar"]:not(.js-header-tab):hover {
+            color: ${result.linkColor} !important;
+            opacity: 0.8;
+          }
+        `;
+      }
+
       // Custom account bar colors
       if (result.accountBarBackgroundColor) {
         css += `
@@ -1629,10 +1660,12 @@
         loadBackgroundMusic();
         loadClickSound();
         setupClickSoundListeners();
+        applyDirectoryImage();
       }, 500);
     });
   } else {
     applyStyles();
+    applyDirectoryImage();
     // Load music after a short delay to ensure page is ready
     setTimeout(function() {
       console.log('Mod-uli: DOM ready - loading music');
@@ -1705,12 +1738,48 @@
   const observer = new MutationObserver(function(mutations) {
     applyStyles();
     makeLogoClickable();
+    // Re-check directory image on content changes (in case page loads dynamically)
+    // Only check if URL suggests we might be on directory page
+    if (isDirectoryPage()) {
+      applyDirectoryImage();
+    }
   });
 
-  observer.observe(document.body, {
-    childList: true,
-    subtree: true
-  });
+  // Wait for body to exist before observing
+  const startObserving = function() {
+    if (document.body && document.body instanceof Node) {
+      try {
+        observer.observe(document.body, {
+          childList: true,
+          subtree: true
+        });
+      } catch (error) {
+        console.error('Mod-uli: Error starting MutationObserver:', error);
+      }
+    }
+  };
+  
+  // Try to start observing immediately, or wait for body
+  if (document.body) {
+    startObserving();
+  } else {
+    // Wait for body to be available
+    const waitForBody = setInterval(function() {
+      if (document.body) {
+        startObserving();
+        clearInterval(waitForBody);
+      }
+    }, 100);
+    
+    // Also try on DOMContentLoaded
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function() {
+        if (document.body) {
+          startObserving();
+        }
+      });
+    }
+  }
 
   // Make logo clickable to return to dashboard
   function makeLogoClickable() {
@@ -2209,6 +2278,43 @@
         clickSoundAudio.src = '';
       }
       sendResponse({success: true});
+    } else if (request.action === 'loadDirectoryImage') {
+      if (request.imageInfo) {
+        // Store the directory image info in local storage, then apply
+        chrome.storage.local.set({ directoryImage: request.imageInfo }, function() {
+          // Apply directory image immediately
+          applyDirectoryImage();
+        });
+      } else {
+        // Apply styles to reload from storage
+        applyDirectoryImage();
+      }
+      sendResponse({success: true});
+    } else if (request.action === 'removeDirectoryImage') {
+      // Remove directory image from storage, then reload
+      chrome.storage.local.remove('directoryImage', function() {
+        removeDirectoryImage();
+      });
+      sendResponse({success: true});
+    } else if (request.action === 'updateDirectoryImageScale' || request.action === 'updateDirectoryImagePosition') {
+      // Update scale and/or position of directory image
+      chrome.storage.local.get(['directoryImage'], function(result) {
+        if (result.directoryImage) {
+          if (request.scale !== undefined) {
+            result.directoryImage.scale = request.scale;
+          }
+          if (request.x !== undefined) {
+            result.directoryImage.x = request.x;
+          }
+          if (request.y !== undefined) {
+            result.directoryImage.y = request.y;
+          }
+          chrome.storage.local.set({ directoryImage: result.directoryImage }, function() {
+            applyDirectoryImage();
+          });
+        }
+      });
+      sendResponse({success: true});
     }
     return true; // Keep message channel open for async response
   });
@@ -2218,7 +2324,185 @@
     document.addEventListener('DOMContentLoaded', function() {
       makeLogoClickable();
       loadBackgroundMusic();
+      applyDirectoryImage();
     });
+  
+  // Check if current page is a directory page or links page
+  function isDirectoryPage() {
+    return window.location.href.includes('directory') || 
+           window.location.pathname.includes('directory') ||
+           window.location.href.includes('linklists') ||
+           window.location.pathname.includes('linklists');
+  }
+  
+  // Apply directory image on directory pages
+  function applyDirectoryImage() {
+    // Check if we're on a directory page
+    if (!isDirectoryPage()) {
+      // Not a directory page, remove image if it exists
+      removeDirectoryImage();
+      return;
+    }
+    
+    chrome.storage.local.get(['directoryImage'], function(result) {
+      if (result.directoryImage && result.directoryImage.data) {
+        // Check if image already exists
+        let img = document.getElementById('mod-uli-directory-image');
+        const scale = result.directoryImage.scale !== undefined ? result.directoryImage.scale : 100;
+        const scaleMultiplier = scale / 100;
+        const xPos = result.directoryImage.x !== undefined ? result.directoryImage.x : 20;
+        const yPos = result.directoryImage.y !== undefined ? result.directoryImage.y : 0;
+        
+        if (!img) {
+          // Create image element if it doesn't exist
+          img = document.createElement('img');
+          img.id = 'mod-uli-directory-image';
+          img.src = result.directoryImage.data;
+          
+          // Insert into page first
+          if (document.body) {
+            document.body.appendChild(img);
+          } else {
+            // Wait for body
+            const waitForBody = setInterval(function() {
+              if (document.body) {
+                document.body.appendChild(img);
+                clearInterval(waitForBody);
+              }
+            }, 100);
+          }
+        }
+        
+        // Apply styles with scale and position
+        // X position: positive = from right, negative = from left
+        // Y position: positive = from top, negative = from bottom, 0 = centered
+        const rightValue = xPos >= 0 ? xPos + 'px' : 'auto';
+        const leftValue = xPos < 0 ? Math.abs(xPos) + 'px' : 'auto';
+        const topValue = yPos !== 0 ? (yPos > 0 ? yPos + 'px' : 'auto') : '50%';
+        const bottomValue = yPos < 0 ? Math.abs(yPos) + 'px' : 'auto';
+        const translateY = yPos === 0 ? 'translateY(-50%)' : 'translateY(0)';
+        
+        img.style.cssText = `
+          position: fixed;
+          right: ${rightValue};
+          left: ${leftValue};
+          top: ${topValue};
+          bottom: ${bottomValue};
+          transform: ${translateY} scale(${scaleMultiplier});
+          transform-origin: center center;
+          width: 300px;
+          height: auto;
+          max-width: 300px;
+          max-height: 80vh;
+          z-index: 1000;
+          border: 0 !important;
+          border-width: 0 !important;
+          border-style: none !important;
+          border-color: transparent !important;
+          outline: 0 !important;
+          outline-width: 0 !important;
+          outline-style: none !important;
+          outline-color: transparent !important;
+          border-radius: 0 !important;
+          box-shadow: none !important;
+          filter: none !important;
+          object-fit: contain;
+          padding: 0 !important;
+          margin: 0 !important;
+          display: block !important;
+          image-rendering: pixelated;
+        `;
+        
+        // Add CSS rule to document head to ensure no border/shadow (very aggressive)
+        let styleElement = document.getElementById('mod-uli-directory-image-style');
+        if (!styleElement) {
+          styleElement = document.createElement('style');
+          styleElement.id = 'mod-uli-directory-image-style';
+          document.head.appendChild(styleElement);
+        }
+        styleElement.textContent = `
+          #mod-uli-directory-image,
+          #mod-uli-directory-image img,
+          img#mod-uli-directory-image,
+          img[id="mod-uli-directory-image"] {
+            border: 0 !important;
+            border-width: 0 !important;
+            border-style: none !important;
+            border-color: transparent !important;
+            border-top: 0 !important;
+            border-right: 0 !important;
+            border-bottom: 0 !important;
+            border-left: 0 !important;
+            outline: 0 !important;
+            outline-width: 0 !important;
+            outline-style: none !important;
+            outline-color: transparent !important;
+            box-shadow: none !important;
+            filter: none !important;
+            text-shadow: none !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            border-radius: 0 !important;
+            -webkit-box-shadow: none !important;
+            -moz-box-shadow: none !important;
+            -webkit-filter: none !important;
+            -moz-filter: none !important;
+          }
+        `;
+        
+        // Make sure it's visible
+        img.style.display = 'block';
+      } else {
+        // No directory image in storage, remove if exists
+        removeDirectoryImage();
+      }
+    });
+  }
+  
+  function removeDirectoryImage() {
+    const existingImg = document.getElementById('mod-uli-directory-image');
+    if (existingImg) {
+      existingImg.style.display = 'none';
+      // Optionally remove from DOM completely
+      if (existingImg.parentNode) {
+        existingImg.parentNode.removeChild(existingImg);
+      }
+    }
+  }
+  
+  // Listen for navigation events (Populi uses AJAX navigation)
+  let lastUrl = window.location.href;
+  const checkUrlChange = function() {
+    const currentUrl = window.location.href;
+    if (currentUrl !== lastUrl) {
+      lastUrl = currentUrl;
+      // URL changed, check if we need to show/hide directory image
+      setTimeout(function() {
+        applyDirectoryImage();
+      }, 500); // Small delay to ensure page has loaded
+    }
+  };
+  
+  // Check URL changes periodically (for AJAX navigation)
+  setInterval(checkUrlChange, 1000);
+  
+  // Also listen for popstate (browser back/forward)
+  window.addEventListener('popstate', function() {
+    setTimeout(function() {
+      applyDirectoryImage();
+    }, 500);
+  });
+  
+  // Listen for clicks on links (Populi uses remote_nav class for AJAX navigation)
+  document.addEventListener('click', function(e) {
+    const link = e.target.closest('a');
+    if (link && (link.classList.contains('remote_nav') || link.href)) {
+      // Link clicked, check after a delay if we're on directory page
+      setTimeout(function() {
+        applyDirectoryImage();
+      }, 1000);
+    }
+  }, true);
   } else {
     makeLogoClickable();
     loadBackgroundMusic();

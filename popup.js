@@ -87,6 +87,7 @@ document.addEventListener('DOMContentLoaded', function() {
       'accentColor',
       'headerTabColor',
       'courseLinkColor',
+      'linkColor',
       'accountBarBackgroundColor',
       'accountBarTextColor',
       'secondaryTextColor',
@@ -105,7 +106,7 @@ document.addEventListener('DOMContentLoaded', function() {
         // Just update color inputs without reloading theme
         chrome.storage.sync.get([
           'headerColor', 'headerTextColor', 'backgroundColor', 'textColor',
-          'accentColor', 'headerTabColor', 'courseLinkColor',           'accountBarBackgroundColor',
+          'accentColor', 'headerTabColor', 'courseLinkColor', 'linkColor', 'accountBarBackgroundColor',
           'accountBarTextColor', 'secondaryTextColor', 'fillInsColor', 'buttonDropdownColor', 'alertErrorColor',
           'fontFamily', 'headerTextFont', 'fontSize', 'borderRadius', 'spacing'
         ], function(result) {
@@ -117,6 +118,7 @@ document.addEventListener('DOMContentLoaded', function() {
           if (result.accentColor) document.getElementById('accentColor').value = result.accentColor;
           if (result.headerTabColor) document.getElementById('headerTabColor').value = result.headerTabColor;
           if (result.courseLinkColor) document.getElementById('courseLinkColor').value = result.courseLinkColor;
+          if (result.linkColor) document.getElementById('linkColor').value = result.linkColor;
           if (result.accountBarBackgroundColor) document.getElementById('accountBarBackgroundColor').value = result.accountBarBackgroundColor;
           if (result.accountBarTextColor) document.getElementById('accountBarTextColor').value = result.accountBarTextColor;
           if (result.secondaryTextColor) document.getElementById('secondaryTextColor').value = result.secondaryTextColor;
@@ -156,19 +158,21 @@ document.addEventListener('DOMContentLoaded', function() {
     // Save theme first, then clear custom settings (preserve theme during clear)
     saveSetting('theme', theme.value);
     
-    // Clear background image, music, and click sound when switching to default presets
-    chrome.storage.local.remove(['backgroundImage', 'backgroundMusic', 'clickSound'], function() {
-      // Send message to content script to remove background image, music, and click sound
+    // Clear background image, music, click sound, and directory image when switching to default presets
+    chrome.storage.local.remove(['backgroundImage', 'backgroundMusic', 'clickSound', 'directoryImage'], function() {
+      // Send message to content script to remove background image, music, click sound, and directory image
       chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
         if (tabs[0]) {
           chrome.tabs.sendMessage(tabs[0].id, {action: 'removeMusic'});
           chrome.tabs.sendMessage(tabs[0].id, {action: 'removeBackgroundImage'});
           chrome.tabs.sendMessage(tabs[0].id, {action: 'removeClickSound'});
+          chrome.tabs.sendMessage(tabs[0].id, {action: 'removeDirectoryImage'});
         }
       });
       updateBackgroundImageInfo();
       updateMusicInfo();
       updateClickSoundInfo();
+      updateDirectoryImageInfo();
     });
     
     // Clear all custom settings when theme changes, but preserve theme display
@@ -196,7 +200,7 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 
   // Color inputs
-  ['headerColor', 'headerTextColor', 'backgroundColor', 'textColor', 'accentColor', 'headerTabColor', 'courseLinkColor', 'accountBarBackgroundColor', 'accountBarTextColor', 'secondaryTextColor', 'fillInsColor', 'buttonDropdownColor', 'alertErrorColor'].forEach(id => {
+  ['headerColor', 'headerTextColor', 'backgroundColor', 'textColor', 'accentColor', 'headerTabColor', 'courseLinkColor', 'linkColor', 'accountBarBackgroundColor', 'accountBarTextColor', 'secondaryTextColor', 'fillInsColor', 'buttonDropdownColor', 'alertErrorColor'].forEach(id => {
     const input = document.getElementById(id);
     input.addEventListener('change', function() {
       saveSetting(id, this.value);
@@ -639,6 +643,232 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         showStatus('Image deleted!');
         updateSavedImagesList();
+      });
+    });
+  }
+  
+  // Directory image upload
+  const directoryImageUploadArea = document.getElementById('directoryImageUploadArea');
+  const directoryImageFileInput = document.getElementById('directoryImageFileInput');
+  const removeDirectoryImageBtn = document.getElementById('removeDirectoryImage');
+  
+  directoryImageUploadArea.addEventListener('click', function() {
+    directoryImageFileInput.click();
+  });
+  
+  directoryImageUploadArea.addEventListener('dragover', function(e) {
+    e.preventDefault();
+    directoryImageUploadArea.style.borderColor = '#667eea';
+    directoryImageUploadArea.style.background = '#f0f4ff';
+  });
+  
+  directoryImageUploadArea.addEventListener('dragleave', function(e) {
+    e.preventDefault();
+    directoryImageUploadArea.style.borderColor = '#ccc';
+    directoryImageUploadArea.style.background = 'white';
+  });
+  
+  directoryImageUploadArea.addEventListener('drop', function(e) {
+    e.preventDefault();
+    directoryImageUploadArea.style.borderColor = '#ccc';
+    directoryImageUploadArea.style.background = 'white';
+    const files = e.dataTransfer.files;
+    if (files.length > 0) {
+      handleDirectoryImage(files[0]);
+    }
+  });
+  
+  directoryImageFileInput.addEventListener('change', function(e) {
+    if (e.target.files.length > 0) {
+      handleDirectoryImage(e.target.files[0]);
+    }
+  });
+  
+  removeDirectoryImageBtn.addEventListener('click', function() {
+    chrome.storage.local.remove('directoryImage', function() {
+      chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
+        if (tabs[0]) {
+          chrome.tabs.sendMessage(tabs[0].id, {action: 'removeDirectoryImage'});
+        }
+      });
+      updateDirectoryImageInfo();
+    });
+  });
+  
+  function handleDirectoryImage(file) {
+    // Check file type
+    const validTypes = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
+    const fileExt = '.' + file.name.split('.').pop().toLowerCase();
+    
+    if (!validTypes.includes(fileExt)) {
+      showStatus('Invalid file type. Please upload .jpg, .png, .gif, or .webp files.');
+      return;
+    }
+    
+    // Check file size (limit to 3MB for images to avoid quota issues)
+    const maxSize = 3 * 1024 * 1024; // 3MB
+    if (file.size > maxSize) {
+      showStatus('File too large. Please use an image smaller than 3MB to avoid storage quota issues.');
+      return;
+    }
+    
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const imageData = e.target.result;
+      
+      // Check data URL size
+      const dataUrlSize = imageData.length;
+      const estimatedStorageSize = dataUrlSize * 1.5;
+      
+      if (estimatedStorageSize > 8 * 1024 * 1024) {
+        showStatus('File too large after conversion. Please use a smaller file (< 3MB original size).');
+        return;
+      }
+      
+      const imageInfo = {
+        data: imageData,
+        fileName: file.name,
+        type: file.type,
+        size: file.size,
+        dataUrlSize: dataUrlSize,
+        dateAdded: Date.now(),
+        scale: 100, // Default scale
+        x: 20, // Default X position (right side)
+        y: 0 // Default Y position (centered)
+      };
+      
+      // Save directory image
+      chrome.storage.local.set({ directoryImage: imageInfo }, function() {
+        if (chrome.runtime.lastError) {
+          if (chrome.runtime.lastError.message && chrome.runtime.lastError.message.includes('quota')) {
+            showStatus('Storage quota exceeded! Please delete some saved images first.');
+          } else {
+            showStatus('Error saving directory image: ' + chrome.runtime.lastError.message);
+          }
+          console.error('Mod-uli: Error saving directory image:', chrome.runtime.lastError);
+        } else {
+          showStatus('Directory image uploaded!');
+          updateDirectoryImageInfo();
+          // Send message to content script to apply the image
+          chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
+            if (tabs[0]) {
+              chrome.tabs.sendMessage(tabs[0].id, {action: 'loadDirectoryImage', imageInfo: imageInfo});
+            }
+          });
+        }
+      });
+    };
+    
+    reader.readAsDataURL(file);
+  }
+  
+  function updateDirectoryImageInfo() {
+    chrome.storage.local.get(['directoryImage'], function(result) {
+      const infoDiv = document.getElementById('directoryImageInfo');
+      const removeBtn = document.getElementById('removeDirectoryImage');
+      const controlsDiv = document.getElementById('directoryImageControls');
+      const scaleInput = document.getElementById('directoryImageScale');
+      const scaleValue = document.getElementById('directoryImageScaleValue');
+      const xInput = document.getElementById('directoryImageX');
+      const xValue = document.getElementById('directoryImageXValue');
+      const yInput = document.getElementById('directoryImageY');
+      const yValue = document.getElementById('directoryImageYValue');
+      
+      if (result.directoryImage) {
+        infoDiv.textContent = 'Current: ' + result.directoryImage.fileName;
+        removeBtn.style.display = 'block';
+        controlsDiv.style.display = 'block';
+        
+        // Set scale value
+        const scale = result.directoryImage.scale !== undefined ? result.directoryImage.scale : 100;
+        scaleInput.value = scale;
+        scaleValue.textContent = scale + '%';
+        
+        // Set X position value
+        const xPos = result.directoryImage.x !== undefined ? result.directoryImage.x : 20;
+        xInput.value = xPos;
+        xValue.textContent = xPos + 'px';
+        
+        // Set Y position value
+        const yPos = result.directoryImage.y !== undefined ? result.directoryImage.y : 0;
+        yInput.value = yPos;
+        yValue.textContent = yPos + 'px';
+      } else {
+        infoDiv.textContent = '';
+        removeBtn.style.display = 'none';
+        controlsDiv.style.display = 'none';
+      }
+    });
+  }
+  
+  // Directory image scale control
+  const directoryImageScaleInput = document.getElementById('directoryImageScale');
+  if (directoryImageScaleInput) {
+    directoryImageScaleInput.addEventListener('input', function() {
+      const scale = parseInt(this.value);
+      document.getElementById('directoryImageScaleValue').textContent = scale + '%';
+      
+      // Update scale in storage
+      chrome.storage.local.get(['directoryImage'], function(result) {
+        if (result.directoryImage) {
+          result.directoryImage.scale = scale;
+          chrome.storage.local.set({ directoryImage: result.directoryImage }, function() {
+            // Send message to content script to update scale
+            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
+              if (tabs[0]) {
+                chrome.tabs.sendMessage(tabs[0].id, {action: 'updateDirectoryImagePosition', scale: scale, x: result.directoryImage.x !== undefined ? result.directoryImage.x : 20, y: result.directoryImage.y !== undefined ? result.directoryImage.y : 0});
+              }
+            });
+          });
+        }
+      });
+    });
+  }
+  
+  // Directory image X position control
+  const directoryImageXInput = document.getElementById('directoryImageX');
+  if (directoryImageXInput) {
+    directoryImageXInput.addEventListener('input', function() {
+      const xPos = parseInt(this.value);
+      document.getElementById('directoryImageXValue').textContent = xPos + 'px';
+      
+      // Update X position in storage
+      chrome.storage.local.get(['directoryImage'], function(result) {
+        if (result.directoryImage) {
+          result.directoryImage.x = xPos;
+          chrome.storage.local.set({ directoryImage: result.directoryImage }, function() {
+            // Send message to content script to update position
+            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
+              if (tabs[0]) {
+                chrome.tabs.sendMessage(tabs[0].id, {action: 'updateDirectoryImagePosition', scale: result.directoryImage.scale !== undefined ? result.directoryImage.scale : 100, x: xPos, y: result.directoryImage.y !== undefined ? result.directoryImage.y : 0});
+              }
+            });
+          });
+        }
+      });
+    });
+  }
+  
+  // Directory image Y position control
+  const directoryImageYInput = document.getElementById('directoryImageY');
+  if (directoryImageYInput) {
+    directoryImageYInput.addEventListener('input', function() {
+      const yPos = parseInt(this.value);
+      document.getElementById('directoryImageYValue').textContent = yPos + 'px';
+      
+      // Update Y position in storage
+      chrome.storage.local.get(['directoryImage'], function(result) {
+        if (result.directoryImage) {
+          result.directoryImage.y = yPos;
+          chrome.storage.local.set({ directoryImage: result.directoryImage }, function() {
+            // Send message to content script to update position
+            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
+              if (tabs[0]) {
+                chrome.tabs.sendMessage(tabs[0].id, {action: 'updateDirectoryImagePosition', scale: result.directoryImage.scale !== undefined ? result.directoryImage.scale : 100, x: result.directoryImage.x !== undefined ? result.directoryImage.x : 20, y: yPos});
+              }
+            });
+          });
+        }
       });
     });
   }
@@ -1349,6 +1579,7 @@ document.addEventListener('DOMContentLoaded', function() {
   updateFontFamilyDropdown();
   updateBackgroundImageInfo();
   updateClickSoundInfo();
+  updateDirectoryImageInfo();
   updateSavedImagesList();
   updateSavedMusicList();
   updateStorageUsage();
@@ -1463,6 +1694,7 @@ document.addEventListener('DOMContentLoaded', function() {
       'accentColor',
       'headerTabColor',
       'courseLinkColor',
+      'linkColor',
       'accountBarBackgroundColor',
       'accountBarTextColor',
       'secondaryTextColor',
@@ -1492,6 +1724,7 @@ document.addEventListener('DOMContentLoaded', function() {
       if (result.accentColor) document.getElementById('accentColor').value = result.accentColor;
       if (result.headerTabColor) document.getElementById('headerTabColor').value = result.headerTabColor;
       if (result.courseLinkColor) document.getElementById('courseLinkColor').value = result.courseLinkColor;
+      if (result.linkColor) document.getElementById('linkColor').value = result.linkColor;
       if (result.accountBarBackgroundColor) document.getElementById('accountBarBackgroundColor').value = result.accountBarBackgroundColor;
       if (result.accountBarTextColor) document.getElementById('accountBarTextColor').value = result.accountBarTextColor;
       if (result.secondaryTextColor) document.getElementById('secondaryTextColor').value = result.secondaryTextColor;
@@ -1555,6 +1788,7 @@ document.addEventListener('DOMContentLoaded', function() {
       'accentColor',
       'headerTabColor',
       'courseLinkColor',
+      'linkColor',
       'accountBarBackgroundColor',
       'accountBarTextColor',
       'secondaryTextColor',
@@ -1567,8 +1801,8 @@ document.addEventListener('DOMContentLoaded', function() {
       'borderRadius',
       'spacing'
     ], function(result) {
-      // Get background image, music, and click sound from local storage
-      chrome.storage.local.get(['backgroundImage', 'backgroundMusic', 'clickSound', 'savedMusic'], function(localResult) {
+      // Get background image, music, click sound, and directory image from local storage
+      chrome.storage.local.get(['backgroundImage', 'backgroundMusic', 'clickSound', 'directoryImage', 'savedMusic'], function(localResult) {
         // Determine music state - check if it's a reference or has direct data
         let musicEnabled = false;
         let musicVolume = 0.5;
@@ -1593,6 +1827,7 @@ document.addEventListener('DOMContentLoaded', function() {
           hasBackgroundImage: !!localResult.backgroundImage,
           hasBackgroundMusic: !!localResult.backgroundMusic,
           hasClickSound: !!localResult.clickSound,
+          hasDirectoryImage: !!localResult.directoryImage,
           // Save music state
           musicEnabled: musicEnabled,
           musicVolume: musicVolume,
@@ -1641,6 +1876,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 presetMedia.clickSound = localResult.clickSound;
               }
               
+              if (localResult.directoryImage && localResult.directoryImage.data) {
+                presetMedia.directoryImage = localResult.directoryImage;
+              }
+              
               // Only save if there's media to save
               if (Object.keys(presetMedia).length > 0) {
                 chrome.storage.local.set({ [presetMediaKey]: presetMedia }, function() {
@@ -1683,6 +1922,7 @@ document.addEventListener('DOMContentLoaded', function() {
         'accentColor',
         'headerTabColor',
         'courseLinkColor',
+        'linkColor',
         'accountBarBackgroundColor',
         'accountBarTextColor',
         'secondaryTextColor',
@@ -1707,6 +1947,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (preset.accentColor !== undefined) settingsToApply.accentColor = preset.accentColor;
         if (preset.headerTabColor !== undefined) settingsToApply.headerTabColor = preset.headerTabColor;
         if (preset.courseLinkColor !== undefined) settingsToApply.courseLinkColor = preset.courseLinkColor;
+        if (preset.linkColor !== undefined) settingsToApply.linkColor = preset.linkColor;
         if (preset.accountBarBackgroundColor !== undefined) settingsToApply.accountBarBackgroundColor = preset.accountBarBackgroundColor;
         if (preset.accountBarTextColor !== undefined) settingsToApply.accountBarTextColor = preset.accountBarTextColor;
         if (preset.secondaryTextColor !== undefined) settingsToApply.secondaryTextColor = preset.secondaryTextColor;
@@ -1720,8 +1961,8 @@ document.addEventListener('DOMContentLoaded', function() {
         if (preset.spacing !== undefined) settingsToApply.spacing = preset.spacing;
 
         chrome.storage.sync.set(settingsToApply, function() {
-          // FIRST: Always clear current music, image, and click sound to reset state
-          chrome.storage.local.remove(['backgroundImage', 'backgroundMusic', 'clickSound'], function() {
+          // FIRST: Always clear current music, image, click sound, and directory image to reset state
+          chrome.storage.local.remove(['backgroundImage', 'backgroundMusic', 'clickSound', 'directoryImage'], function() {
             chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
               if (tabs[0]) {
                 chrome.tabs.sendMessage(tabs[0].id, {action: 'removeMusic'});
@@ -1759,6 +2000,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 localSettings.clickSound = presetMedia.clickSound;
               }
               
+              // Restore directory image if preset has one
+              if (preset.hasDirectoryImage && presetMedia.directoryImage && presetMedia.directoryImage.data) {
+                localSettings.directoryImage = presetMedia.directoryImage;
+              }
+              
               // Apply media settings (even if empty, ensures clean state)
               chrome.storage.local.set(localSettings, function() {
                 // Wait a bit to ensure storage is committed, then send messages
@@ -1783,12 +2029,18 @@ document.addEventListener('DOMContentLoaded', function() {
                         // No music in preset - remove it
                         chrome.tabs.sendMessage(tabs[0].id, {action: 'removeMusic'});
                       }
+                      if (preset.hasDirectoryImage && presetMedia.directoryImage && presetMedia.directoryImage.data) {
+                        chrome.tabs.sendMessage(tabs[0].id, {action: 'loadDirectoryImage', imageInfo: presetMedia.directoryImage});
+                      } else {
+                        chrome.tabs.sendMessage(tabs[0].id, {action: 'removeDirectoryImage'});
+                      }
                     }
                   });
                 }, 200);
                 updateBackgroundImageInfo();
                 updateMusicInfo();
                 updateClickSoundInfo();
+                updateDirectoryImageInfo();
                 
                 // Update theme display if theme is in preset
                 if (preset.theme !== undefined) {
