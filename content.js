@@ -3,6 +3,15 @@
 (function() {
   'use strict';
   
+  const MODULI_STORES = { IMAGES: 'images', MUSIC: 'music', CLICK_SOUNDS: 'clickSounds' };
+  
+  function moduliGetMedia(store, id, cb) {
+    chrome.runtime.sendMessage({ action: 'moduli_getMedia', store, id }, function(r) {
+      if (r && r.error) cb(r.error, null);
+      else cb(null, r && r.item);
+    });
+  }
+  
   // Background music player - declare at top level
   let backgroundAudio = null;
   let audioEnabled = false; // Track if user has interacted (required for autoplay)
@@ -10,6 +19,8 @@
   // Click sound player
   let clickSoundAudio = null;
   let clickSoundEnabled = false;
+  let clickSoundCooldown = 0; // Cooldown in milliseconds
+  let lastClickSoundTime = 0; // Timestamp of last click sound play
 
   // Load saved preferences and apply them
   function applyStyles() {
@@ -1452,26 +1463,35 @@
         `;
       }
 
-      // Custom background image (from local storage) - check after all other CSS is built
+      // Custom background image (storage ref or legacy .data)
       chrome.storage.local.get(['backgroundImage'], function(imageResult) {
-        if (imageResult.backgroundImage && imageResult.backgroundImage.data) {
-          const imageData = imageResult.backgroundImage.data;
-          css += `
-            body, body.theme-dark, body.theme-auto {
-              background-image: url('${imageData}') !important;
-              background-size: cover !important;
-              background-position: center !important;
-              background-repeat: no-repeat !important;
-              background-attachment: fixed !important;
-            }
-            body #main, body main, body #content, body .singlecol, body #colwrap {
-              background-color: transparent !important;
-            }
-          `;
+        const bg = imageResult.backgroundImage;
+        function useImage(imageData) {
+          if (imageData) {
+            css += `
+              body, body.theme-dark, body.theme-auto {
+                background-image: url('${imageData}') !important;
+                background-size: cover !important;
+                background-position: center !important;
+                background-repeat: no-repeat !important;
+                background-attachment: fixed !important;
+              }
+              body #main, body main, body #content, body .singlecol, body #colwrap {
+                background-color: transparent !important;
+              }
+            `;
+          }
+          styleElement.textContent = css;
         }
-        
-        // Apply all CSS (including background image if present)
-        styleElement.textContent = css;
+        if (bg && bg.data) {
+          useImage(bg.data);
+        } else if (bg && bg.id) {
+          moduliGetMedia(MODULI_STORES.IMAGES, bg.id, function(_, item) {
+            useImage(item && item.data ? item.data : null);
+          });
+        } else {
+          useImage(null);
+        }
       });
     });
   }
@@ -1559,55 +1579,74 @@
   // Load click sound
   function loadClickSound() {
     chrome.storage.local.get(['clickSound'], function(result) {
-      if (result.clickSound && result.clickSound.data) {
-        clickSoundEnabled = result.clickSound.enabled !== false;
-        console.log('Mod-uli: Click sound loaded, enabled:', clickSoundEnabled);
-        
-        // Create audio element for click sound (reuse same element)
+      const ref = result.clickSound;
+      
+      function useSound(data, vol, en, cooldown) {
+        if (!data) {
+          clickSoundEnabled = false;
+          clickSoundCooldown = 0;
+          if (clickSoundAudio) { clickSoundAudio.pause(); clickSoundAudio.src = ''; }
+          return;
+        }
+        clickSoundEnabled = en !== false;
+        clickSoundCooldown = cooldown !== undefined ? cooldown : 0;
         if (!clickSoundAudio) {
-          clickSoundAudio = new Audio(result.clickSound.data);
+          clickSoundAudio = new Audio(data);
           clickSoundAudio.preload = 'auto';
           clickSoundAudio.style.display = 'none';
           clickSoundAudio.style.position = 'absolute';
           clickSoundAudio.style.visibility = 'hidden';
-          if (document.body) {
-            document.body.appendChild(clickSoundAudio);
-          } else {
-            // Wait for body
-            const waitForBody = setInterval(function() {
-              if (document.body) {
-                document.body.appendChild(clickSoundAudio);
-                clearInterval(waitForBody);
-              }
+          if (document.body) document.body.appendChild(clickSoundAudio);
+          else {
+            const iv = setInterval(function() {
+              if (document.body) { document.body.appendChild(clickSoundAudio); clearInterval(iv); }
             }, 100);
           }
-        } else {
-          clickSoundAudio.src = result.clickSound.data;
         }
-        
-        clickSoundAudio.volume = result.clickSound.volume !== undefined ? result.clickSound.volume : 0.5;
+        clickSoundAudio.src = data;
+        clickSoundAudio.volume = vol !== undefined ? vol : 0.5;
         clickSoundAudio.load();
-      } else {
-        clickSoundEnabled = false;
-        if (clickSoundAudio) {
-          clickSoundAudio.pause();
-          clickSoundAudio.src = '';
-        }
       }
+      
+      if (!ref) {
+        useSound(null);
+        return;
+      }
+      if (ref.data) {
+        useSound(ref.data, ref.volume, ref.enabled, ref.cooldown);
+        return;
+      }
+      if (ref.id) {
+        moduliGetMedia(MODULI_STORES.CLICK_SOUNDS, ref.id, function(_, item) {
+          if (!item || !item.data) { useSound(null); return; }
+          useSound(item.data, ref.volume !== undefined ? ref.volume : item.volume, ref.enabled !== undefined ? ref.enabled : item.enabled, ref.cooldown !== undefined ? ref.cooldown : 0);
+        });
+        return;
+      }
+      useSound(null);
     });
   }
   
   // Play click sound
   function playClickSound() {
-    if (clickSoundEnabled && clickSoundAudio && clickSoundAudio.readyState >= 2) {
-      // Reset to start and play
-      clickSoundAudio.currentTime = 0;
-      const playPromise = clickSoundAudio.play();
-      if (playPromise !== undefined) {
-        playPromise.catch(function(error) {
-          console.log('Mod-uli: Click sound play error:', error);
-        });
-      }
+    if (!clickSoundEnabled || !clickSoundAudio || clickSoundAudio.readyState < 2) {
+      return;
+    }
+    
+    // Check cooldown
+    const now = Date.now();
+    if (clickSoundCooldown > 0 && (now - lastClickSoundTime) < clickSoundCooldown) {
+      return; // Still in cooldown, don't play
+    }
+    
+    // Reset to start and play
+    clickSoundAudio.currentTime = 0;
+    lastClickSoundTime = now;
+    const playPromise = clickSoundAudio.play();
+    if (playPromise !== undefined) {
+      playPromise.catch(function(error) {
+        console.log('Mod-uli: Click sound play error:', error);
+      });
     }
   }
   
@@ -1661,6 +1700,7 @@
         loadClickSound();
         setupClickSoundListeners();
         applyDirectoryImage();
+        applyLogoImage();
       }, 500);
     });
   } else {
@@ -1672,6 +1712,7 @@
       loadBackgroundMusic();
       loadClickSound();
       setupClickSoundListeners();
+      applyLogoImage();
     }, 500);
   }
   
@@ -1726,8 +1767,12 @@
           removeBackgroundMusic();
         }
       } else if (namespace === 'local' && changes.clickSound) {
-        // Click sound changed, reload it
+        // Click sound changed, reload it (will update cooldown)
         loadClickSound();
+        // Also update cooldown directly if only cooldown changed
+        if (changes.clickSound.newValue && changes.clickSound.newValue.cooldown !== undefined) {
+          clickSoundCooldown = changes.clickSound.newValue.cooldown || 0;
+        }
       } else {
         applyStyles();
       }
@@ -1785,6 +1830,10 @@
   function makeLogoClickable() {
     const logo = document.getElementById('logo2');
     if (logo && !logo.hasAttribute('data-moduli-clickable')) {
+      // Store original src if not already stored
+      if (!logo.hasAttribute('data-moduli-original-src')) {
+        logo.setAttribute('data-moduli-original-src', logo.src || '');
+      }
       logo.setAttribute('data-moduli-clickable', 'true');
       logo.style.cursor = 'pointer';
       logo.addEventListener('click', function(e) {
@@ -1792,38 +1841,20 @@
         window.location.href = '/internal/common/home.php';
       });
     }
+    // Also apply logo image replacement
+    applyLogoImage();
   }
 
   
   function loadBackgroundMusic() {
-    chrome.storage.local.get(['backgroundMusic', 'savedMusic'], function(result) {
-      console.log('Mod-uli: loadBackgroundMusic called, storage result:', result);
+    chrome.storage.local.get(['backgroundMusic'], function(result) {
+      const ref = result.backgroundMusic;
       
-      // Check if backgroundMusic has data directly, or if it's a reference to savedMusic
-      let musicData = null;
-      let musicInfo = result.backgroundMusic;
-      
-      if (result.backgroundMusic) {
-        if (result.backgroundMusic.data) {
-          // Has data directly (legacy format)
-          musicData = result.backgroundMusic.data;
-          musicInfo = result.backgroundMusic;
-        } else if (result.backgroundMusic.id && result.savedMusic && result.savedMusic[result.backgroundMusic.id]) {
-          // It's a reference - get data from savedMusic
-          console.log('Mod-uli: Music is a reference, loading from savedMusic');
-          musicInfo = result.savedMusic[result.backgroundMusic.id];
-          musicData = musicInfo.data;
-          // Merge current settings (enabled, volume) with saved music data
-          if (result.backgroundMusic.enabled !== undefined) {
-            musicInfo.enabled = result.backgroundMusic.enabled;
-          }
-          if (result.backgroundMusic.volume !== undefined) {
-            musicInfo.volume = result.backgroundMusic.volume;
-          }
+      function proceed(musicData, musicInfo) {
+        if (!musicData || !musicInfo) {
+          console.log('Mod-uli: No background music to load');
+          return;
         }
-      }
-      
-      if (musicData && musicInfo) {
         console.log('Mod-uli: Loading background music, fileName:', musicInfo.fileName, 'enabled:', musicInfo.enabled === true, 'enabled value:', musicInfo.enabled, 'data length:', musicData.length);
         
         // Remove existing audio if any
@@ -2051,17 +2082,32 @@
             }
           }, 3000);
         }
-      } else {
-        console.log('Mod-uli: No background music found in storage');
-        console.log('Mod-uli: Storage keys:', Object.keys(result));
-        // Try to get all local storage to debug
-        chrome.storage.local.get(null, function(allData) {
-          console.log('Mod-uli: All local storage keys:', Object.keys(allData));
-          if (allData.savedMusic) {
-            console.log('Mod-uli: Found savedMusic with', Object.keys(allData.savedMusic).length, 'items');
-          }
-        });
       }
+      
+      if (!ref) {
+        proceed(null, null);
+        return;
+      }
+      if (ref.data) {
+        proceed(ref.data, ref);
+        return;
+      }
+      if (ref.id) {
+        moduliGetMedia(MODULI_STORES.MUSIC, ref.id, function(_, item) {
+          if (!item || !item.data) {
+            proceed(null, null);
+            return;
+          }
+          const musicInfo = {
+            ...item,
+            enabled: ref.enabled !== undefined ? ref.enabled : item.enabled,
+            volume: ref.volume !== undefined ? ref.volume : (item.volume !== undefined ? item.volume : 0.5)
+          };
+          proceed(item.data, musicInfo);
+        });
+        return;
+      }
+      proceed(null, null);
     });
   }
   
@@ -2172,30 +2218,14 @@
   chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
     if (request.action === 'loadMusic') {
       if (request.musicData) {
-        console.log('Mod-uli: Loading music from message, enabled:', request.musicEnabled !== undefined ? request.musicEnabled : true, 'volume:', request.musicVolume !== undefined ? request.musicVolume : 0.5);
-        // Remove existing audio if any
-        if (backgroundAudio) {
-          backgroundAudio.pause();
-          if (backgroundAudio.parentNode) {
-            backgroundAudio.parentNode.removeChild(backgroundAudio);
-          }
-          backgroundAudio = null;
-        }
-        
-        // Use provided enabled/volume state from message, or get from storage, or use defaults
-        const musicEnabled = request.musicEnabled !== undefined ? request.musicEnabled : true;
-        const musicVolume = request.musicVolume !== undefined ? request.musicVolume : 0.5;
-        
-        // Save to storage with the correct enabled/volume state
-        chrome.storage.local.set({
-          backgroundMusic: {
-            data: request.musicData,
-            enabled: musicEnabled,
-            volume: musicVolume
-          }
-        }, function() {
-          // Now load it using the standard loadBackgroundMusic function
-          loadBackgroundMusic();
+        // Popup already set ref in storage; optionally update enabled/volume from message
+        chrome.storage.local.get(['backgroundMusic'], function(r) {
+          const ref = r.backgroundMusic || {};
+          if (request.musicEnabled !== undefined) ref.enabled = request.musicEnabled;
+          if (request.musicVolume !== undefined) ref.volume = request.musicVolume;
+          chrome.storage.local.set({ backgroundMusic: ref }, function() {
+            loadBackgroundMusic();
+          });
         });
       }
     } else if (request.action === 'playMusic') {
@@ -2244,26 +2274,8 @@
       removeBackgroundMusic();
       sendResponse({success: true});
     } else if (request.action === 'loadBackgroundImage') {
-      if (request.imageInfo) {
-        // Store the full image info object in local storage, then apply
-        chrome.storage.local.set({ backgroundImage: request.imageInfo }, function() {
-          // Apply background image immediately
-          applyStyles();
-        });
-      } else if (request.imageData) {
-        // Legacy support: if only imageData is provided, store it
-        chrome.storage.local.get(['backgroundImage'], function(result) {
-          const imageInfo = result.backgroundImage || {};
-          imageInfo.data = request.imageData;
-          chrome.storage.local.set({ backgroundImage: imageInfo }, function() {
-            // Apply background image immediately
-            applyStyles();
-          });
-        });
-      } else {
-        // Apply styles to reload from storage
-        applyStyles();
-      }
+      // Popup already set ref in storage; just re-apply
+      applyStyles();
       sendResponse({success: true});
     } else if (request.action === 'removeBackgroundImage') {
       // Remove background image from storage, then reload styles
@@ -2278,15 +2290,89 @@
         clickSoundAudio.src = '';
       }
       sendResponse({success: true});
-    } else if (request.action === 'loadDirectoryImage') {
-      if (request.imageInfo) {
-        // Store the directory image info in local storage, then apply
-        chrome.storage.local.set({ directoryImage: request.imageInfo }, function() {
-          // Apply directory image immediately
-          applyDirectoryImage();
+    } else if (request.action === 'loadClickSound') {
+      // Load click sound with provided data
+      if (request.clickSoundData) {
+        clickSoundEnabled = request.clickSoundEnabled !== false;
+        clickSoundCooldown = request.clickSoundCooldown !== undefined ? request.clickSoundCooldown : 0;
+        if (!clickSoundAudio) {
+          clickSoundAudio = new Audio(request.clickSoundData);
+          clickSoundAudio.preload = 'auto';
+          clickSoundAudio.style.display = 'none';
+          clickSoundAudio.style.position = 'absolute';
+          clickSoundAudio.style.visibility = 'hidden';
+          if (document.body) document.body.appendChild(clickSoundAudio);
+          else {
+            const iv = setInterval(function() {
+              if (document.body) { document.body.appendChild(clickSoundAudio); clearInterval(iv); }
+            }, 100);
+          }
+        }
+        clickSoundAudio.src = request.clickSoundData;
+        clickSoundAudio.volume = request.clickSoundVolume !== undefined ? request.clickSoundVolume : 0.5;
+        clickSoundAudio.load();
+        // Also reload from storage to ensure consistency
+        setTimeout(function() { loadClickSound(); }, 100);
+      } else {
+        clickSoundEnabled = false;
+        if (clickSoundAudio) {
+          clickSoundAudio.pause();
+          clickSoundAudio.src = '';
+        }
+      }
+      sendResponse({success: true});
+    } else if (request.action === 'loadLogoImage') {
+      // Load logo image replacement
+      if (request.imageInfo && request.imageInfo.data) {
+        chrome.storage.local.get(['logoImage'], function(result) {
+          if (result.logoImage) {
+            const tempRef = { ...result.logoImage, data: request.imageInfo.data };
+            chrome.storage.local.set({ logoImage: tempRef }, function() {
+              applyLogoImage();
+            });
+          } else {
+            chrome.storage.local.set({ logoImage: { data: request.imageInfo.data } }, function() {
+              applyLogoImage();
+            });
+          }
         });
       } else {
-        // Apply styles to reload from storage
+        applyLogoImage();
+      }
+      sendResponse({success: true});
+    } else if (request.action === 'removeLogoImage') {
+      chrome.storage.local.remove('logoImage', function() {
+        removeLogoImage();
+      });
+      sendResponse({success: true});
+    } else if (request.action === 'loadDirectoryImage') {
+      // Popup already set ref in storage; apply directory image
+      // If imageInfo is provided, use it directly for immediate display
+      if (request.imageInfo && request.imageInfo.data) {
+        chrome.storage.local.get(['directoryImage'], function(result) {
+          if (result.directoryImage) {
+            // Use the provided image data for immediate display
+            const scale = result.directoryImage.scale !== undefined ? result.directoryImage.scale : (request.imageInfo.scale !== undefined ? request.imageInfo.scale : 100);
+            const xPos = result.directoryImage.x !== undefined ? result.directoryImage.x : (request.imageInfo.x !== undefined ? request.imageInfo.x : 20);
+            const yPos = result.directoryImage.y !== undefined ? result.directoryImage.y : (request.imageInfo.y !== undefined ? request.imageInfo.y : 0);
+            
+            // Temporarily add data to ref for immediate display
+            const tempRef = { ...result.directoryImage, data: request.imageInfo.data, scale: scale, x: xPos, y: yPos };
+            chrome.storage.local.set({ directoryImage: tempRef }, function() {
+              applyDirectoryImage();
+            });
+          } else {
+            // No ref in storage, but we have imageInfo - create one
+            const scale = request.imageInfo.scale !== undefined ? request.imageInfo.scale : 100;
+            const xPos = request.imageInfo.x !== undefined ? request.imageInfo.x : 20;
+            const yPos = request.imageInfo.y !== undefined ? request.imageInfo.y : 0;
+            chrome.storage.local.set({ directoryImage: { data: request.imageInfo.data, scale: scale, x: xPos, y: yPos } }, function() {
+              applyDirectoryImage();
+            });
+          }
+        });
+      } else {
+        // No imageInfo, just reload from storage
         applyDirectoryImage();
       }
       sendResponse({success: true});
@@ -2335,6 +2421,98 @@
            window.location.pathname.includes('linklists');
   }
   
+  // Apply logo image replacement
+  function applyLogoImage() {
+    chrome.storage.local.get(['logoImage'], function(result) {
+      const ref = result.logoImage;
+      if (!ref) {
+        removeLogoImage();
+        return;
+      }
+      
+      function useImage(imageData) {
+        if (!imageData) {
+          removeLogoImage();
+          return;
+        }
+        
+        const logo = document.getElementById('logo2');
+        if (logo) {
+          // Store original src if not already stored
+          if (!logo.hasAttribute('data-moduli-original-src')) {
+            logo.setAttribute('data-moduli-original-src', logo.src || '');
+          }
+          logo.src = imageData;
+          logo.setAttribute('data-moduli-replaced', 'true');
+          // Ensure logo remains clickable
+          if (!logo.hasAttribute('data-moduli-clickable')) {
+            logo.setAttribute('data-moduli-clickable', 'true');
+            logo.style.cursor = 'pointer';
+            logo.addEventListener('click', function(e) {
+              e.preventDefault();
+              window.location.href = '/internal/common/home.php';
+            });
+          }
+        } else {
+          // Logo not found yet, wait for it
+          const waitForLogo = setInterval(function() {
+            const logoEl = document.getElementById('logo2');
+            if (logoEl) {
+              // Store original src if not already stored
+              if (!logoEl.hasAttribute('data-moduli-original-src')) {
+                logoEl.setAttribute('data-moduli-original-src', logoEl.src || '');
+              }
+              logoEl.src = imageData;
+              logoEl.setAttribute('data-moduli-replaced', 'true');
+              if (!logoEl.hasAttribute('data-moduli-clickable')) {
+                logoEl.setAttribute('data-moduli-clickable', 'true');
+                logoEl.style.cursor = 'pointer';
+                logoEl.addEventListener('click', function(e) {
+                  e.preventDefault();
+                  window.location.href = '/internal/common/home.php';
+                });
+              }
+              clearInterval(waitForLogo);
+            }
+          }, 100);
+          // Stop waiting after 5 seconds
+          setTimeout(function() {
+            clearInterval(waitForLogo);
+          }, 5000);
+        }
+      }
+      
+      if (ref.data) {
+        // Legacy: direct data
+        useImage(ref.data);
+      } else if (ref.id) {
+        // New: fetch from IndexedDB
+        moduliGetMedia(MODULI_STORES.IMAGES, ref.id, function(_, item) {
+          if (item && item.data) {
+            useImage(item.data);
+          } else {
+            removeLogoImage();
+          }
+        });
+      } else {
+        removeLogoImage();
+      }
+    });
+  }
+  
+  function removeLogoImage() {
+    const logo = document.getElementById('logo2');
+    if (logo && logo.hasAttribute('data-moduli-replaced')) {
+      // Restore original logo if we stored it
+      const originalSrc = logo.getAttribute('data-moduli-original-src');
+      if (originalSrc) {
+        logo.src = originalSrc;
+        logo.removeAttribute('data-moduli-replaced');
+        logo.removeAttribute('data-moduli-original-src');
+      }
+    }
+  }
+  
   // Apply directory image on directory pages
   function applyDirectoryImage() {
     // Check if we're on a directory page
@@ -2345,19 +2523,26 @@
     }
     
     chrome.storage.local.get(['directoryImage'], function(result) {
-      if (result.directoryImage && result.directoryImage.data) {
+      const ref = result.directoryImage;
+      if (!ref) {
+        removeDirectoryImage();
+        return;
+      }
+      
+      function useImage(imageData, scale, xPos, yPos) {
+        if (!imageData) {
+          removeDirectoryImage();
+          return;
+        }
+        
         // Check if image already exists
         let img = document.getElementById('mod-uli-directory-image');
-        const scale = result.directoryImage.scale !== undefined ? result.directoryImage.scale : 100;
         const scaleMultiplier = scale / 100;
-        const xPos = result.directoryImage.x !== undefined ? result.directoryImage.x : 20;
-        const yPos = result.directoryImage.y !== undefined ? result.directoryImage.y : 0;
         
         if (!img) {
           // Create image element if it doesn't exist
           img = document.createElement('img');
           img.id = 'mod-uli-directory-image';
-          img.src = result.directoryImage.data;
           
           // Insert into page first
           if (document.body) {
@@ -2372,6 +2557,8 @@
             }, 100);
           }
         }
+        
+        img.src = imageData;
         
         // Apply styles with scale and position
         // X position: positive = from right, negative = from left
@@ -2452,8 +2639,25 @@
         
         // Make sure it's visible
         img.style.display = 'block';
+      }
+      
+      const scale = ref.scale !== undefined ? ref.scale : 100;
+      const xPos = ref.x !== undefined ? ref.x : 20;
+      const yPos = ref.y !== undefined ? ref.y : 0;
+      
+      if (ref.data) {
+        // Legacy: direct data
+        useImage(ref.data, scale, xPos, yPos);
+      } else if (ref.id) {
+        // New: fetch from IndexedDB
+        moduliGetMedia(MODULI_STORES.IMAGES, ref.id, function(_, item) {
+          if (item && item.data) {
+            useImage(item.data, scale, xPos, yPos);
+          } else {
+            removeDirectoryImage();
+          }
+        });
       } else {
-        // No directory image in storage, remove if exists
         removeDirectoryImage();
       }
     });

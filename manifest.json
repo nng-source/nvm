@@ -27,5 +27,11 @@
   },
   "background": {
     "service_worker": "background.js"
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["UatxFixed.png"],
+      "matches": ["https://*.populi.co/*", "https://*.populiweb.com/*"]
+    }
+  ]
 }

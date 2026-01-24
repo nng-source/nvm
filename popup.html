@@ -137,6 +137,11 @@
               <input type="range" id="clickSoundVolume" min="0" max="100" value="50" style="flex: 2;">
               <span id="clickSoundVolumeValue" style="font-size: 11px; color: #667eea; min-width: 35px; text-align: right;">50%</span>
             </div>
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
+              <label for="clickSoundCooldown" style="font-size: 11px; color: #666; flex: 1;">Cooldown (ms):</label>
+              <input type="range" id="clickSoundCooldown" min="0" max="1000" value="0" step="50" style="flex: 2;">
+              <span id="clickSoundCooldownValue" style="font-size: 11px; color: #667eea; min-width: 50px; text-align: right;">0ms</span>
+            </div>
             <button id="removeClickSound" class="reset-btn" style="width: 100%; padding: 8px; background: #ff4757; color: white; border: none;">Remove Click Sound</button>
           </div>
         </div>
@@ -166,6 +171,17 @@
             </div>
           </div>
           <button id="removeDirectoryImage" class="reset-btn" style="width: 100%; padding: 8px; background: #ff4757; color: white; border: none; display: none;">Remove Directory Image</button>
+        </div>
+        <div class="menu-section" style="margin-top: 15px; padding: 10px; background: #f0f0f0; border-radius: 6px;">
+          <h3 style="font-size: 14px; margin-bottom: 10px; color: #555;">Logo Image Replacement</h3>
+          <p style="font-size: 11px; color: #666; margin-bottom: 10px;">Replace the Populi logo with a custom image</p>
+          <div class="font-upload-area" id="logoImageUploadArea" style="border: 2px dashed #ccc; border-radius: 6px; padding: 15px; text-align: center; cursor: pointer; background: white; transition: all 0.2s; margin-bottom: 10px;">
+            <p style="margin: 0; color: #666; font-size: 12px;">Drop .jpg, .png, or .gif image here<br>or click to browse</p>
+            <input type="file" id="logoImageFileInput" accept=".jpg,.jpeg,.png,.gif,.webp" style="display: none;">
+          </div>
+          <div id="logoImageInfo" style="margin-top: 10px; font-size: 11px; color: #666; margin-bottom: 10px;"></div>
+          <button id="useDefaultLogo" class="reset-btn" style="width: 100%; padding: 8px; background: #667eea; color: white; border: none; margin-bottom: 10px;">Use Default Shield Logo</button>
+          <button id="removeLogoImage" class="reset-btn" style="width: 100%; padding: 8px; background: #ff4757; color: white; border: none; display: none;">Remove Custom Logo</button>
         </div>
         <div class="color-control">
           <label for="textColor">Text Color:</label>
