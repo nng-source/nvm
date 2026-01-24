@@ -1701,6 +1701,8 @@
       // Load music after a short delay to ensure page is ready
       setTimeout(function() {
         console.log('Mod-uli: DOMContentLoaded - loading music');
+        makeLogoClickable();
+        makeHeaderTextClickable();
         loadBackgroundMusic();
         loadClickSound();
         setupClickSoundListeners();
@@ -1712,12 +1714,14 @@
     applyStyles();
     applyDirectoryImage();
     // Load music after a short delay to ensure page is ready
-    setTimeout(function() {
-      console.log('Mod-uli: DOM ready - loading music');
-      loadBackgroundMusic();
-      loadClickSound();
-      setupClickSoundListeners();
-      applyLogoImage();
+      setTimeout(function() {
+        console.log('Mod-uli: DOM ready - loading music');
+        makeLogoClickable();
+        makeHeaderTextClickable();
+        loadBackgroundMusic();
+        loadClickSound();
+        setupClickSoundListeners();
+        applyLogoImage();
     }, 500);
   }
   
@@ -1809,6 +1813,7 @@
   const observer = new MutationObserver(function(mutations) {
     applyStyles();
     makeLogoClickable();
+    makeHeaderTextClickable();
     applyLogoImage();
     // Re-check directory image on content changes (in case page loads dynamically)
     // Only check if URL suggests we might be on directory page
@@ -2169,6 +2174,21 @@
     }
     // Also apply logo image replacement
     applyLogoImage();
+  }
+
+  // Make header text clickable to return to dashboard
+  function makeHeaderTextClickable() {
+    const headerTexts = document.querySelectorAll('.js-header-text');
+    headerTexts.forEach(function(headerText) {
+      if (!headerText.hasAttribute('data-moduli-clickable')) {
+        headerText.setAttribute('data-moduli-clickable', 'true');
+        headerText.style.cursor = 'pointer';
+        headerText.addEventListener('click', function(e) {
+          e.preventDefault();
+          window.location.href = '/internal/common/home.php';
+        });
+      }
+    });
   }
 
   
@@ -2920,6 +2940,7 @@
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function() {
       makeLogoClickable();
+      makeHeaderTextClickable();
       loadBackgroundMusic();
       applyDirectoryImage();
       applyLogoImage();

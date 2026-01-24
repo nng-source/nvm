@@ -262,9 +262,13 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 
   // Reset buttons
-  document.querySelectorAll('.reset-btn').forEach(btn => {
+  document.querySelectorAll('.reset-btn[data-reset]').forEach(btn => {
     btn.addEventListener('click', function() {
       const setting = this.dataset.reset;
+      if (!setting) {
+        console.error('Mod-uli: No reset setting specified for button');
+        return;
+      }
       chrome.storage.sync.remove(setting, function() {
         loadSettings();
         showStatus('Setting reset!');
