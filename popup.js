@@ -51,9 +51,8 @@ function moduliGetStorageUsage(cb) {
 document.addEventListener('DOMContentLoaded', function() {
   // Define all available themes
   const themes = [
-    { value: '', label: 'Default' },
-    { value: 'dark', label: 'Dark' },
     { value: 'light', label: 'Light' },
+    { value: 'dark', label: 'Dark' },
     { value: 'blue', label: 'Blue' },
     { value: 'green', label: 'Green' }
   ];
@@ -63,6 +62,9 @@ document.addEventListener('DOMContentLoaded', function() {
   // Load saved settings
   loadSettings();
   loadPresetList();
+  
+  // Ensure default logo is set and add to all existing presets
+  ensureDefaultLogoInPresets();
 
   // Preset management
   document.getElementById('savePreset').addEventListener('click', function() {
@@ -207,7 +209,8 @@ document.addEventListener('DOMContentLoaded', function() {
     saveSetting('theme', theme.value);
     
     // Clear background image, music, click sound, directory image, and logo image when switching to default presets
-    chrome.storage.local.remove(['backgroundImage', 'backgroundMusic', 'clickSound', 'directoryImage', 'logoImage'], function() {
+    // For default presets, explicitly disable music
+    chrome.storage.local.remove(['backgroundImage', 'clickSound', 'directoryImage', 'logoImage', 'backgroundMusic'], function() {
       // Send message to content script to remove background image, music, click sound, directory image, and logo image
       chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
         if (tabs[0]) {
@@ -219,7 +222,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
       });
       updateBackgroundImageInfo();
-      updateMusicInfo();
+      updateMusicInfo(); // This will set toggle to false when backgroundMusic is null
       updateClickSoundInfo();
       updateLogoImageInfo();
       updateDirectoryImageInfo();
@@ -996,7 +999,7 @@ document.addEventListener('DOMContentLoaded', function() {
   }
   
   // Load the default shield logo from local file
-  function loadDefaultShieldLogo() {
+  function loadDefaultShieldLogo(silent) {
     // Get the extension URL for the local file
     const logoUrl = chrome.runtime.getURL('UatxFixed.png');
     
@@ -1021,7 +1024,9 @@ document.addEventListener('DOMContentLoaded', function() {
           moduliPutMedia(MODULI_STORES.IMAGES, imageInfo, function(err) {
             if (!err) {
               chrome.storage.local.set({ logoImage: { id: logoId } }, function() {
-                showStatus('Default shield logo applied!');
+                if (!silent) {
+                  showStatus('Default shield logo applied!');
+                }
                 updateLogoImageInfo();
                 chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
                   if (tabs[0]) {
@@ -1030,18 +1035,24 @@ document.addEventListener('DOMContentLoaded', function() {
                 });
               });
             } else {
-              showStatus('Error saving default logo: ' + err);
+              if (!silent) {
+                showStatus('Error saving default logo: ' + err);
+              }
             }
           });
         };
         reader.onerror = function() {
-          showStatus('Error reading default logo file.');
+          if (!silent) {
+            showStatus('Error reading default logo file.');
+          }
         };
         reader.readAsDataURL(blob);
       })
       .catch(err => {
         console.error('Error loading default shield logo:', err);
-        showStatus('Error loading default logo. Please try uploading manually.');
+        if (!silent) {
+          showStatus('Error loading default logo. Please try uploading manually.');
+        }
       });
   }
   
@@ -1596,6 +1607,9 @@ document.addEventListener('DOMContentLoaded', function() {
   updateSavedMusicList();
   updateStorageUsage();
   
+  // Ensure default logo is loaded if none exists
+  ensureDefaultLogoLoaded();
+  
   // Check if we have saved music but no current music, and set the first one as current
   chrome.storage.local.get(['backgroundMusic'], function(result) {
     if (result.backgroundMusic) {
@@ -1722,13 +1736,13 @@ document.addEventListener('DOMContentLoaded', function() {
       'spacing'
     ], function(result) {
       // Set current theme index and display
-      const themeValue = result.theme || '';
+      const themeValue = result.theme || 'light'; // Default to light if no theme set
       const index = themes.findIndex(t => t.value === themeValue);
       currentThemeIndex = index >= 0 ? index : 0;
       const theme = themes[currentThemeIndex];
       const themeDisplay = document.getElementById('themeCurrent');
       themeDisplay.textContent = theme.label;
-      themeDisplay.dataset.theme = theme.value || 'default';
+      themeDisplay.dataset.theme = theme.value || 'light';
 
       // Set color inputs
       if (result.headerColor) document.getElementById('headerColor').value = result.headerColor;
@@ -2004,14 +2018,14 @@ document.addEventListener('DOMContentLoaded', function() {
                   updateDirectoryImageInfo();
                   updateLogoImageInfo();
                   if (preset.theme !== undefined) {
-                    const themeValue = preset.theme || '';
+                    const themeValue = preset.theme || 'light'; // Default to light if no theme set
                     const idx = themes.findIndex(function(t) { return t.value === themeValue; });
                     if (idx >= 0) {
                       currentThemeIndex = idx;
                       const theme = themes[currentThemeIndex];
                       const themeDisplay = document.getElementById('themeCurrent');
                       themeDisplay.textContent = theme.label;
-                      themeDisplay.dataset.theme = theme.value || 'default';
+                      themeDisplay.dataset.theme = theme.value || 'light';
                     }
                   }
                   loadSettings();
@@ -2183,6 +2197,90 @@ document.addEventListener('DOMContentLoaded', function() {
         option.textContent = name;
         presetSelect.appendChild(option);
       });
+    });
+  }
+  
+  // Ensure default logo is loaded if none exists
+  function ensureDefaultLogoLoaded() {
+    chrome.storage.local.get(['logoImage'], function(result) {
+      if (!result.logoImage) {
+        // No logo set, load default
+        loadDefaultShieldLogo(true); // silent mode - don't show status
+      }
+    });
+  }
+  
+  // Add default logo to all existing presets
+  function ensureDefaultLogoInPresets() {
+    chrome.storage.sync.get(['presets'], function(data) {
+      const presets = data.presets || {};
+      let hasChanges = false;
+      
+      // First, ensure default logo is in IndexedDB
+      const logoUrl = chrome.runtime.getURL('UatxFixed.png');
+      fetch(logoUrl)
+        .then(response => {
+          if (!response.ok) return;
+          return response.blob();
+        })
+        .then(blob => {
+          if (!blob) return;
+          const reader = new FileReader();
+          reader.onload = function(e) {
+            const logoId = 'logo_default_shield';
+            const imageInfo = {
+              id: logoId,
+              data: e.target.result,
+              fileName: 'UatxFixed.png',
+              type: 'image/png',
+              size: blob.size
+            };
+            // Store default logo in IndexedDB
+            moduliPutMedia(MODULI_STORES.IMAGES, imageInfo, function(err) {
+              if (err) {
+                console.log('Mod-uli: Error storing default logo:', err);
+                return;
+              }
+              
+              // Now update all presets to include default logo
+              const presetNames = Object.keys(presets);
+              let updatedCount = 0;
+              
+              presetNames.forEach(function(presetName) {
+                const preset = presets[presetName];
+                if (!preset.hasLogoImage) {
+                  // Preset doesn't have logo, add default
+                  preset.hasLogoImage = true;
+                  hasChanges = true;
+                  updatedCount++;
+                  
+                  // Also update preset media in IndexedDB
+                  moduliGetPresetMedia(presetName, function(err, presetMedia) {
+                    if (!err && presetMedia) {
+                      presetMedia.logoImage = imageInfo;
+                      moduliPutPresetMedia(presetName, presetMedia, function() {});
+                    } else {
+                      // No preset media yet, create it
+                      moduliPutPresetMedia(presetName, { logoImage: imageInfo }, function() {});
+                    }
+                  });
+                }
+              });
+              
+              if (hasChanges) {
+                chrome.storage.sync.set({ presets: presets }, function() {
+                  if (updatedCount > 0) {
+                    console.log('Mod-uli: Added default logo to ' + updatedCount + ' preset(s)');
+                  }
+                });
+              }
+            });
+          };
+          reader.readAsDataURL(blob);
+        })
+        .catch(err => {
+          console.log('Mod-uli: Error loading default logo for presets:', err);
+        });
     });
   }
 });

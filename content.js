@@ -7,6 +7,11 @@
   
   function moduliGetMedia(store, id, cb) {
     chrome.runtime.sendMessage({ action: 'moduli_getMedia', store, id }, function(r) {
+      if (chrome.runtime.lastError) {
+        console.log('Mod-uli: Error getting media from background:', chrome.runtime.lastError.message);
+        cb(chrome.runtime.lastError.message, null);
+        return;
+      }
       if (r && r.error) cb(r.error, null);
       else cb(null, r && r.item);
     });
@@ -647,8 +652,8 @@
             border-color: transparent !important;
           }
         `;
-      } else if (result.theme === 'default' || !result.theme) {
-        // Default theme - override dark mode to light (only if no custom background/text colors set)
+      } else if (result.theme === 'light' || !result.theme || result.theme === 'default') {
+        // Light theme - override dark mode to light (only if no custom background/text colors set)
         if (!result.backgroundColor && !result.textColor) {
           css += `
             body.theme-dark, body.theme-auto.theme-dark { background-color: transparent !important; color: #333333 !important; }
@@ -1318,7 +1323,7 @@
 
       // Calendar styling - ensure calendar days are white and month header buttons are light gray
       // Apply to default theme only (other themes handle their own calendar styling)
-      if (result.theme === 'default' || !result.theme) {
+      if (result.theme === 'light' || !result.theme || result.theme === 'default') {
         css += `
           /* Calendar month header buttons - very light gray (closer to white) */
           .cellmothreg, .cellmothreg a, .cal-month-header, .month-header,
@@ -1737,6 +1742,13 @@
           const newEnabled = newValue.enabled === true;
           console.log('Mod-uli: Enabled state change - old:', oldEnabled, 'new:', newEnabled);
           
+          // Only proceed if music is actually enabled
+          if (!newEnabled) {
+            // Music disabled, pause it
+            pauseBackgroundMusic();
+            return;
+          }
+          
           // Check if it's a new music file (has data and old value didn't have the same data or ID)
           const isNewFile = newValue.data && (
             !oldValue.data || 
@@ -1746,6 +1758,16 @@
           
           // Check if music ID changed (different music selected from library)
           const musicChanged = newValue.id && oldValue.id && newValue.id !== oldValue.id;
+          
+          // Only act on actual changes, not just reads
+          const wasRemoved = !oldValue && newValue;
+          const wasAdded = oldValue && !newValue;
+          const actualChange = wasRemoved || wasAdded || isNewFile || musicChanged || (oldEnabled !== newEnabled);
+          
+          if (!actualChange) {
+            // No actual change, just a read - don't do anything
+            return;
+          }
           
           if (isNewFile || musicChanged) {
             // New music file uploaded or different music selected, load it (will auto-play if enabled)
@@ -1758,9 +1780,13 @@
             } else {
               pauseBackgroundMusic();
             }
-          } else if (!backgroundAudio && newValue.data) {
-            // Music exists but audio not loaded, load it
+          } else if (!backgroundAudio && newValue.data && newEnabled) {
+            // Music exists but audio not loaded, and it's enabled - load it
             console.log('Mod-uli: Music exists but not loaded, loading...');
+            loadBackgroundMusic();
+          } else if (!backgroundAudio && newValue.id && newEnabled) {
+            // Music reference exists but audio not loaded, and it's enabled - load it
+            console.log('Mod-uli: Music reference exists but not loaded, loading...');
             loadBackgroundMusic();
           }
         } else {
@@ -1783,6 +1809,7 @@
   const observer = new MutationObserver(function(mutations) {
     applyStyles();
     makeLogoClickable();
+    applyLogoImage();
     // Re-check directory image on content changes (in case page loads dynamically)
     // Only check if URL suggests we might be on directory page
     if (isDirectoryPage()) {
@@ -1825,8 +1852,307 @@
       });
     }
   }
-
+  
+  // Store the custom logo data URL globally so we can reapply it if needed
+  let customLogoData = null;
+  let logoLoadInProgress = false;
+  let logoLoadTimeout = null;
+  let defaultLogoDataCache = null; // Cache the default logo data to avoid reloading
+  let applyLogoImageTimeout = null; // Debounce timeout for applyLogoImage
+  
   // Make logo clickable to return to dashboard
+  
+  // Load default shield logo automatically (with debouncing, cancellation, and caching)
+  let defaultLogoLoadRequestId = 0;
+  function loadDefaultLogoIfNeeded() {
+    // Clear any pending timeout
+    if (logoLoadTimeout) {
+      clearTimeout(logoLoadTimeout);
+      logoLoadTimeout = null;
+    }
+    
+    // Increment request ID to cancel previous requests
+    const currentRequestId = ++defaultLogoLoadRequestId;
+    
+    // Debounce rapid calls
+    logoLoadTimeout = setTimeout(function() {
+      chrome.storage.local.get(['logoImage'], function(result) {
+        // If a newer request came in, cancel this one
+        if (currentRequestId !== defaultLogoLoadRequestId) {
+          return;
+        }
+        
+        // If logo load is already in progress, skip (unless we have cache)
+        if (logoLoadInProgress && !defaultLogoDataCache) {
+          return;
+        }
+        
+        // If we already have cached default logo data, use it immediately
+        if (defaultLogoDataCache && !result.logoImage) {
+          customLogoData = defaultLogoDataCache;
+          const logo = document.getElementById('logo2');
+          if (logo) {
+            if (!logo.hasAttribute('data-moduli-original-src')) {
+              logo.setAttribute('data-moduli-original-src', logo.src || '');
+            }
+            logo.src = defaultLogoDataCache;
+            logo.setAttribute('data-moduli-replaced', 'true');
+            if (!logo.hasAttribute('data-moduli-clickable')) {
+              logo.setAttribute('data-moduli-clickable', 'true');
+              logo.style.cursor = 'pointer';
+              logo.addEventListener('click', function(e) {
+                e.preventDefault();
+                window.location.href = '/internal/common/home.php';
+              });
+            }
+          }
+          // Set storage reference if not already set
+          chrome.storage.local.get(['logoImage'], function(check) {
+            if (!check.logoImage) {
+              chrome.storage.local.set({ logoImage: { id: 'logo_default_shield' } });
+            }
+          });
+          logoLoadTimeout = null;
+          return;
+        }
+        
+        if (!result.logoImage && !logoLoadInProgress) {
+          // No logo set, load default
+          logoLoadInProgress = true;
+          const logoUrl = chrome.runtime.getURL('UatxFixed.png');
+          fetch(logoUrl)
+            .then(response => {
+              // Check if this request is still valid
+              if (currentRequestId !== defaultLogoLoadRequestId) {
+                logoLoadInProgress = false;
+                return null;
+              }
+              if (!response.ok) {
+                console.log('Mod-uli: Could not load default logo file');
+                logoLoadInProgress = false;
+                return null;
+              }
+              return response.blob();
+            })
+            .then(blob => {
+              // Check if this request is still valid
+              if (currentRequestId !== defaultLogoLoadRequestId) {
+                logoLoadInProgress = false;
+                return;
+              }
+              if (!blob) {
+                logoLoadInProgress = false;
+                return;
+              }
+              const reader = new FileReader();
+              reader.onload = function(e) {
+                // Check if this request is still valid
+                if (currentRequestId !== defaultLogoLoadRequestId) {
+                  logoLoadInProgress = false;
+                  return;
+                }
+                const logoId = 'logo_default_shield';
+                const imageInfo = {
+                  id: logoId,
+                  data: e.target.result,
+                  fileName: 'UatxFixed.png',
+                  type: 'image/png',
+                  size: blob.size
+                };
+                // Cache the default logo data
+                defaultLogoDataCache = e.target.result;
+                
+                // Use moduliPutMedia helper (need to create it or use chrome.runtime.sendMessage)
+                chrome.runtime.sendMessage({ 
+                  action: 'moduli_putMedia', 
+                  store: MODULI_STORES.IMAGES, 
+                  item: imageInfo
+                }, function(r) {
+                  if (chrome.runtime.lastError) {
+                    console.log('Mod-uli: Error sending message to background:', chrome.runtime.lastError.message);
+                    logoLoadInProgress = false;
+                    return;
+                  }
+                  // Check if this request is still valid
+                  if (currentRequestId !== defaultLogoLoadRequestId) {
+                    logoLoadInProgress = false;
+                    return;
+                  }
+                  logoLoadInProgress = false;
+                  if (!r || !r.error) {
+                    chrome.storage.local.get(['logoImage'], function(checkResult) {
+                      // Double-check logo wasn't set while we were loading and request is still valid
+                      if (currentRequestId === defaultLogoLoadRequestId && !checkResult.logoImage) {
+                        chrome.storage.local.set({ logoImage: { id: logoId } }, function() {
+                          // Apply immediately with the data we have
+                          customLogoData = imageInfo.data;
+                          const logo = document.getElementById('logo2');
+                          if (logo) {
+                            if (!logo.hasAttribute('data-moduli-original-src')) {
+                              logo.setAttribute('data-moduli-original-src', logo.src || '');
+                            }
+                            logo.src = imageInfo.data;
+                            logo.setAttribute('data-moduli-replaced', 'true');
+                            if (!logo.hasAttribute('data-moduli-clickable')) {
+                              logo.setAttribute('data-moduli-clickable', 'true');
+                              logo.style.cursor = 'pointer';
+                              logo.addEventListener('click', function(e) {
+                                e.preventDefault();
+                                window.location.href = '/internal/common/home.php';
+                              });
+                            }
+                          }
+                        });
+                      }
+                    });
+                  }
+                });
+              };
+              reader.onerror = function() {
+                if (currentRequestId === defaultLogoLoadRequestId) {
+                  logoLoadInProgress = false;
+                }
+              };
+              reader.readAsDataURL(blob);
+            })
+            .catch(err => {
+              if (currentRequestId === defaultLogoLoadRequestId) {
+                console.log('Mod-uli: Error loading default logo:', err);
+                logoLoadInProgress = false;
+              }
+            });
+        } else {
+          logoLoadTimeout = null;
+        }
+      });
+    }, 100); // 100ms debounce
+  }
+  
+  // Apply logo image replacement (with debouncing for rapid calls)
+  function applyLogoImage() {
+    // Clear any pending timeout
+    if (applyLogoImageTimeout) {
+      clearTimeout(applyLogoImageTimeout);
+      applyLogoImageTimeout = null;
+    }
+    
+    // Debounce rapid calls (e.g., when cycling through presets quickly)
+    applyLogoImageTimeout = setTimeout(function() {
+      chrome.storage.local.get(['logoImage'], function(result) {
+        const ref = result.logoImage;
+        if (!ref) {
+          // No logo set, try to load default
+          loadDefaultLogoIfNeeded();
+          applyLogoImageTimeout = null;
+          return;
+        }
+        
+        function useImage(imageData) {
+          if (!imageData) {
+            customLogoData = null;
+            removeLogoImage();
+            return;
+          }
+          
+          customLogoData = imageData; // Store globally for reapplication
+          
+          const logo = document.getElementById('logo2');
+          if (logo) {
+            // Store original src if not already stored
+            if (!logo.hasAttribute('data-moduli-original-src')) {
+              logo.setAttribute('data-moduli-original-src', logo.src || '');
+            }
+            logo.src = imageData;
+            logo.setAttribute('data-moduli-replaced', 'true');
+            // Ensure logo remains clickable
+            if (!logo.hasAttribute('data-moduli-clickable')) {
+              logo.setAttribute('data-moduli-clickable', 'true');
+              logo.style.cursor = 'pointer';
+              logo.addEventListener('click', function(e) {
+                e.preventDefault();
+                window.location.href = '/internal/common/home.php';
+              });
+            }
+          } else {
+            // Logo not found yet, wait for it
+            const waitForLogo = setInterval(function() {
+              const logoEl = document.getElementById('logo2');
+              if (logoEl) {
+                // Store original src if not already stored
+                if (!logoEl.hasAttribute('data-moduli-original-src')) {
+                  logoEl.setAttribute('data-moduli-original-src', logoEl.src || '');
+                }
+                logoEl.src = imageData;
+                logoEl.setAttribute('data-moduli-replaced', 'true');
+                if (!logoEl.hasAttribute('data-moduli-clickable')) {
+                  logoEl.setAttribute('data-moduli-clickable', 'true');
+                  logoEl.style.cursor = 'pointer';
+                  logoEl.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    window.location.href = '/internal/common/home.php';
+                  });
+                }
+                clearInterval(waitForLogo);
+              }
+            }, 100);
+            // Stop waiting after 5 seconds
+            setTimeout(function() {
+              clearInterval(waitForLogo);
+            }, 5000);
+          }
+        }
+        
+        if (ref.data) {
+          // Legacy: direct data
+          useImage(ref.data);
+        } else if (ref.id) {
+          // New: fetch from IndexedDB
+          moduliGetMedia(MODULI_STORES.IMAGES, ref.id, function(_, item) {
+            if (item && item.data) {
+              useImage(item.data);
+            } else {
+              customLogoData = null;
+              removeLogoImage();
+            }
+          });
+        } else {
+          customLogoData = null;
+          removeLogoImage();
+        }
+        applyLogoImageTimeout = null;
+      });
+    }, 50); // 50ms debounce for rapid preset cycling
+  }
+  
+  function removeLogoImage() {
+    const logo = document.getElementById('logo2');
+    if (logo && logo.hasAttribute('data-moduli-replaced')) {
+      // Restore original logo if we stored it
+      const originalSrc = logo.getAttribute('data-moduli-original-src');
+      if (originalSrc) {
+        logo.src = originalSrc;
+        logo.removeAttribute('data-moduli-replaced');
+        logo.removeAttribute('data-moduli-original-src');
+      }
+    }
+    customLogoData = null;
+  }
+  
+  // Monitor logo and reapply if it gets reset
+  setInterval(function() {
+    if (customLogoData) {
+      const logo = document.getElementById('logo2');
+      if (logo && logo.hasAttribute('data-moduli-replaced')) {
+        // Check if src was changed back to original
+        const originalSrc = logo.getAttribute('data-moduli-original-src');
+        if (logo.src !== customLogoData && logo.src !== originalSrc && !logo.src.includes('data:image')) {
+          // Logo was reset, reapply
+          logo.src = customLogoData;
+        }
+      }
+    }
+  }, 1000);
+  
   function makeLogoClickable() {
     const logo = document.getElementById('logo2');
     if (logo && !logo.hasAttribute('data-moduli-clickable')) {
@@ -2214,303 +2540,12 @@
     }
   }
   
-  // Listen for messages from popup
-  chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
-    if (request.action === 'loadMusic') {
-      if (request.musicData) {
-        // Popup already set ref in storage; optionally update enabled/volume from message
-        chrome.storage.local.get(['backgroundMusic'], function(r) {
-          const ref = r.backgroundMusic || {};
-          if (request.musicEnabled !== undefined) ref.enabled = request.musicEnabled;
-          if (request.musicVolume !== undefined) ref.volume = request.musicVolume;
-          chrome.storage.local.set({ backgroundMusic: ref }, function() {
-            loadBackgroundMusic();
-          });
-        });
-      }
-    } else if (request.action === 'playMusic') {
-      console.log('Mod-uli: Play music message received');
-      // Check if music is enabled in storage - explicitly check for true
-      chrome.storage.local.get(['backgroundMusic'], function(result) {
-        if (result.backgroundMusic && result.backgroundMusic.enabled === true) {
-          console.log('Mod-uli: Music is enabled, playing...');
-          playBackgroundMusic();
-        } else {
-          console.log('Mod-uli: Music not enabled or not found. enabled:', result.backgroundMusic ? result.backgroundMusic.enabled : 'no music');
-          // Even if not enabled in storage, try to play (user clicked toggle)
-          if (result.backgroundMusic) {
-            playBackgroundMusic();
-          }
-        }
-      });
-      sendResponse({success: true});
-    } else if (request.action === 'pauseMusic') {
-      console.log('Mod-uli: Pause music message received');
-      pauseBackgroundMusic();
-      sendResponse({success: true});
-    } else if (request.action === 'stopMusic') {
-      console.log('Mod-uli: Stop music message received');
-      stopBackgroundMusic();
-      sendResponse({success: true});
-    } else if (request.action === 'setVolume') {
-      console.log('Mod-uli: Set volume message received:', request.volume);
-      if (backgroundAudio && request.volume !== undefined) {
-        const volume = Math.max(0, Math.min(1, parseFloat(request.volume))); // Clamp between 0 and 1
-        backgroundAudio.volume = volume;
-        console.log('Mod-uli: Volume set to:', volume, 'actual:', backgroundAudio.volume);
-        
-        // Also update in storage
-        chrome.storage.local.get(['backgroundMusic'], function(result) {
-          if (result.backgroundMusic) {
-            result.backgroundMusic.volume = volume;
-            chrome.storage.local.set({ backgroundMusic: result.backgroundMusic });
-          }
-        });
-      } else {
-        console.log('Mod-uli: No audio element or invalid volume');
-      }
-      sendResponse({success: true});
-    } else if (request.action === 'removeMusic') {
-      removeBackgroundMusic();
-      sendResponse({success: true});
-    } else if (request.action === 'loadBackgroundImage') {
-      // Popup already set ref in storage; just re-apply
-      applyStyles();
-      sendResponse({success: true});
-    } else if (request.action === 'removeBackgroundImage') {
-      // Remove background image from storage, then reload styles
-      chrome.storage.local.remove('backgroundImage', function() {
-        applyStyles();
-      });
-      sendResponse({success: true});
-    } else if (request.action === 'removeClickSound') {
-      clickSoundEnabled = false;
-      if (clickSoundAudio) {
-        clickSoundAudio.pause();
-        clickSoundAudio.src = '';
-      }
-      sendResponse({success: true});
-    } else if (request.action === 'loadClickSound') {
-      // Load click sound with provided data
-      if (request.clickSoundData) {
-        clickSoundEnabled = request.clickSoundEnabled !== false;
-        clickSoundCooldown = request.clickSoundCooldown !== undefined ? request.clickSoundCooldown : 0;
-        if (!clickSoundAudio) {
-          clickSoundAudio = new Audio(request.clickSoundData);
-          clickSoundAudio.preload = 'auto';
-          clickSoundAudio.style.display = 'none';
-          clickSoundAudio.style.position = 'absolute';
-          clickSoundAudio.style.visibility = 'hidden';
-          if (document.body) document.body.appendChild(clickSoundAudio);
-          else {
-            const iv = setInterval(function() {
-              if (document.body) { document.body.appendChild(clickSoundAudio); clearInterval(iv); }
-            }, 100);
-          }
-        }
-        clickSoundAudio.src = request.clickSoundData;
-        clickSoundAudio.volume = request.clickSoundVolume !== undefined ? request.clickSoundVolume : 0.5;
-        clickSoundAudio.load();
-        // Also reload from storage to ensure consistency
-        setTimeout(function() { loadClickSound(); }, 100);
-      } else {
-        clickSoundEnabled = false;
-        if (clickSoundAudio) {
-          clickSoundAudio.pause();
-          clickSoundAudio.src = '';
-        }
-      }
-      sendResponse({success: true});
-    } else if (request.action === 'loadLogoImage') {
-      // Load logo image replacement
-      if (request.imageInfo && request.imageInfo.data) {
-        chrome.storage.local.get(['logoImage'], function(result) {
-          if (result.logoImage) {
-            const tempRef = { ...result.logoImage, data: request.imageInfo.data };
-            chrome.storage.local.set({ logoImage: tempRef }, function() {
-              applyLogoImage();
-            });
-          } else {
-            chrome.storage.local.set({ logoImage: { data: request.imageInfo.data } }, function() {
-              applyLogoImage();
-            });
-          }
-        });
-      } else {
-        applyLogoImage();
-      }
-      sendResponse({success: true});
-    } else if (request.action === 'removeLogoImage') {
-      chrome.storage.local.remove('logoImage', function() {
-        removeLogoImage();
-      });
-      sendResponse({success: true});
-    } else if (request.action === 'loadDirectoryImage') {
-      // Popup already set ref in storage; apply directory image
-      // If imageInfo is provided, use it directly for immediate display
-      if (request.imageInfo && request.imageInfo.data) {
-        chrome.storage.local.get(['directoryImage'], function(result) {
-          if (result.directoryImage) {
-            // Use the provided image data for immediate display
-            const scale = result.directoryImage.scale !== undefined ? result.directoryImage.scale : (request.imageInfo.scale !== undefined ? request.imageInfo.scale : 100);
-            const xPos = result.directoryImage.x !== undefined ? result.directoryImage.x : (request.imageInfo.x !== undefined ? request.imageInfo.x : 20);
-            const yPos = result.directoryImage.y !== undefined ? result.directoryImage.y : (request.imageInfo.y !== undefined ? request.imageInfo.y : 0);
-            
-            // Temporarily add data to ref for immediate display
-            const tempRef = { ...result.directoryImage, data: request.imageInfo.data, scale: scale, x: xPos, y: yPos };
-            chrome.storage.local.set({ directoryImage: tempRef }, function() {
-              applyDirectoryImage();
-            });
-          } else {
-            // No ref in storage, but we have imageInfo - create one
-            const scale = request.imageInfo.scale !== undefined ? request.imageInfo.scale : 100;
-            const xPos = request.imageInfo.x !== undefined ? request.imageInfo.x : 20;
-            const yPos = request.imageInfo.y !== undefined ? request.imageInfo.y : 0;
-            chrome.storage.local.set({ directoryImage: { data: request.imageInfo.data, scale: scale, x: xPos, y: yPos } }, function() {
-              applyDirectoryImage();
-            });
-          }
-        });
-      } else {
-        // No imageInfo, just reload from storage
-        applyDirectoryImage();
-      }
-      sendResponse({success: true});
-    } else if (request.action === 'removeDirectoryImage') {
-      // Remove directory image from storage, then reload
-      chrome.storage.local.remove('directoryImage', function() {
-        removeDirectoryImage();
-      });
-      sendResponse({success: true});
-    } else if (request.action === 'updateDirectoryImageScale' || request.action === 'updateDirectoryImagePosition') {
-      // Update scale and/or position of directory image
-      chrome.storage.local.get(['directoryImage'], function(result) {
-        if (result.directoryImage) {
-          if (request.scale !== undefined) {
-            result.directoryImage.scale = request.scale;
-          }
-          if (request.x !== undefined) {
-            result.directoryImage.x = request.x;
-          }
-          if (request.y !== undefined) {
-            result.directoryImage.y = request.y;
-          }
-          chrome.storage.local.set({ directoryImage: result.directoryImage }, function() {
-            applyDirectoryImage();
-          });
-        }
-      });
-      sendResponse({success: true});
-    }
-    return true; // Keep message channel open for async response
-  });
-
-  // Apply logo clickability when DOM is ready
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function() {
-      makeLogoClickable();
-      loadBackgroundMusic();
-      applyDirectoryImage();
-    });
-  
   // Check if current page is a directory page or links page
   function isDirectoryPage() {
     return window.location.href.includes('directory') || 
            window.location.pathname.includes('directory') ||
            window.location.href.includes('linklists') ||
            window.location.pathname.includes('linklists');
-  }
-  
-  // Apply logo image replacement
-  function applyLogoImage() {
-    chrome.storage.local.get(['logoImage'], function(result) {
-      const ref = result.logoImage;
-      if (!ref) {
-        removeLogoImage();
-        return;
-      }
-      
-      function useImage(imageData) {
-        if (!imageData) {
-          removeLogoImage();
-          return;
-        }
-        
-        const logo = document.getElementById('logo2');
-        if (logo) {
-          // Store original src if not already stored
-          if (!logo.hasAttribute('data-moduli-original-src')) {
-            logo.setAttribute('data-moduli-original-src', logo.src || '');
-          }
-          logo.src = imageData;
-          logo.setAttribute('data-moduli-replaced', 'true');
-          // Ensure logo remains clickable
-          if (!logo.hasAttribute('data-moduli-clickable')) {
-            logo.setAttribute('data-moduli-clickable', 'true');
-            logo.style.cursor = 'pointer';
-            logo.addEventListener('click', function(e) {
-              e.preventDefault();
-              window.location.href = '/internal/common/home.php';
-            });
-          }
-        } else {
-          // Logo not found yet, wait for it
-          const waitForLogo = setInterval(function() {
-            const logoEl = document.getElementById('logo2');
-            if (logoEl) {
-              // Store original src if not already stored
-              if (!logoEl.hasAttribute('data-moduli-original-src')) {
-                logoEl.setAttribute('data-moduli-original-src', logoEl.src || '');
-              }
-              logoEl.src = imageData;
-              logoEl.setAttribute('data-moduli-replaced', 'true');
-              if (!logoEl.hasAttribute('data-moduli-clickable')) {
-                logoEl.setAttribute('data-moduli-clickable', 'true');
-                logoEl.style.cursor = 'pointer';
-                logoEl.addEventListener('click', function(e) {
-                  e.preventDefault();
-                  window.location.href = '/internal/common/home.php';
-                });
-              }
-              clearInterval(waitForLogo);
-            }
-          }, 100);
-          // Stop waiting after 5 seconds
-          setTimeout(function() {
-            clearInterval(waitForLogo);
-          }, 5000);
-        }
-      }
-      
-      if (ref.data) {
-        // Legacy: direct data
-        useImage(ref.data);
-      } else if (ref.id) {
-        // New: fetch from IndexedDB
-        moduliGetMedia(MODULI_STORES.IMAGES, ref.id, function(_, item) {
-          if (item && item.data) {
-            useImage(item.data);
-          } else {
-            removeLogoImage();
-          }
-        });
-      } else {
-        removeLogoImage();
-      }
-    });
-  }
-  
-  function removeLogoImage() {
-    const logo = document.getElementById('logo2');
-    if (logo && logo.hasAttribute('data-moduli-replaced')) {
-      // Restore original logo if we stored it
-      const originalSrc = logo.getAttribute('data-moduli-original-src');
-      if (originalSrc) {
-        logo.src = originalSrc;
-        logo.removeAttribute('data-moduli-replaced');
-        logo.removeAttribute('data-moduli-original-src');
-      }
-    }
   }
   
   // Apply directory image on directory pages
@@ -2674,6 +2709,222 @@
     }
   }
   
+  // Listen for messages from popup
+  chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
+    if (request.action === 'loadMusic') {
+      if (request.musicData) {
+        // Popup already set ref in storage; optionally update enabled/volume from message
+        chrome.storage.local.get(['backgroundMusic'], function(r) {
+          const ref = r.backgroundMusic || {};
+          if (request.musicEnabled !== undefined) ref.enabled = request.musicEnabled;
+          if (request.musicVolume !== undefined) ref.volume = request.musicVolume;
+          chrome.storage.local.set({ backgroundMusic: ref }, function() {
+            loadBackgroundMusic();
+            sendResponse({success: true});
+          });
+        });
+        return true; // Keep channel open for async
+      } else {
+        sendResponse({success: true});
+      }
+    } else if (request.action === 'playMusic') {
+      console.log('Mod-uli: Play music message received');
+      // Check if music is enabled in storage - explicitly check for true
+      chrome.storage.local.get(['backgroundMusic'], function(result) {
+        if (result.backgroundMusic && result.backgroundMusic.enabled === true) {
+          console.log('Mod-uli: Music is enabled, playing...');
+          playBackgroundMusic();
+        } else {
+          console.log('Mod-uli: Music not enabled or not found. enabled:', result.backgroundMusic ? result.backgroundMusic.enabled : 'no music');
+          // Even if not enabled in storage, try to play (user clicked toggle)
+          if (result.backgroundMusic) {
+            playBackgroundMusic();
+          }
+        }
+      });
+      sendResponse({success: true});
+    } else if (request.action === 'pauseMusic') {
+      console.log('Mod-uli: Pause music message received');
+      pauseBackgroundMusic();
+      sendResponse({success: true});
+    } else if (request.action === 'stopMusic') {
+      console.log('Mod-uli: Stop music message received');
+      stopBackgroundMusic();
+      sendResponse({success: true});
+    } else if (request.action === 'setVolume') {
+      console.log('Mod-uli: Set volume message received:', request.volume);
+      if (backgroundAudio && request.volume !== undefined) {
+        const volume = Math.max(0, Math.min(1, parseFloat(request.volume))); // Clamp between 0 and 1
+        backgroundAudio.volume = volume;
+        console.log('Mod-uli: Volume set to:', volume, 'actual:', backgroundAudio.volume);
+        
+        // Also update in storage
+        chrome.storage.local.get(['backgroundMusic'], function(result) {
+          if (result.backgroundMusic) {
+            result.backgroundMusic.volume = volume;
+            chrome.storage.local.set({ backgroundMusic: result.backgroundMusic });
+          }
+        });
+      } else {
+        console.log('Mod-uli: No audio element or invalid volume');
+      }
+      sendResponse({success: true});
+    } else if (request.action === 'removeMusic') {
+      removeBackgroundMusic();
+      sendResponse({success: true});
+    } else if (request.action === 'loadBackgroundImage') {
+      // Popup already set ref in storage; just re-apply
+      applyStyles();
+      sendResponse({success: true});
+    } else if (request.action === 'removeBackgroundImage') {
+      // Remove background image from storage, then reload styles
+      chrome.storage.local.remove('backgroundImage', function() {
+        applyStyles();
+        sendResponse({success: true});
+      });
+      return true; // Keep channel open for async
+    } else if (request.action === 'removeClickSound') {
+      clickSoundEnabled = false;
+      if (clickSoundAudio) {
+        clickSoundAudio.pause();
+        clickSoundAudio.src = '';
+      }
+      sendResponse({success: true});
+    } else if (request.action === 'loadClickSound') {
+      // Load click sound with provided data
+      if (request.clickSoundData) {
+        clickSoundEnabled = request.clickSoundEnabled !== false;
+        clickSoundCooldown = request.clickSoundCooldown !== undefined ? request.clickSoundCooldown : 0;
+        if (!clickSoundAudio) {
+          clickSoundAudio = new Audio(request.clickSoundData);
+          clickSoundAudio.preload = 'auto';
+          clickSoundAudio.style.display = 'none';
+          clickSoundAudio.style.position = 'absolute';
+          clickSoundAudio.style.visibility = 'hidden';
+          if (document.body) document.body.appendChild(clickSoundAudio);
+          else {
+            const iv = setInterval(function() {
+              if (document.body) { document.body.appendChild(clickSoundAudio); clearInterval(iv); }
+            }, 100);
+          }
+        }
+        clickSoundAudio.src = request.clickSoundData;
+        clickSoundAudio.volume = request.clickSoundVolume !== undefined ? request.clickSoundVolume : 0.5;
+        clickSoundAudio.load();
+        // Also reload from storage to ensure consistency
+        setTimeout(function() { loadClickSound(); }, 100);
+      } else {
+        clickSoundEnabled = false;
+        if (clickSoundAudio) {
+          clickSoundAudio.pause();
+          clickSoundAudio.src = '';
+        }
+      }
+      sendResponse({success: true});
+    } else if (request.action === 'loadLogoImage') {
+      // Load logo image replacement
+      if (request.imageInfo && request.imageInfo.data) {
+        chrome.storage.local.get(['logoImage'], function(result) {
+          if (result.logoImage) {
+            const tempRef = { ...result.logoImage, data: request.imageInfo.data };
+            chrome.storage.local.set({ logoImage: tempRef }, function() {
+              applyLogoImage();
+              sendResponse({success: true});
+            });
+          } else {
+            chrome.storage.local.set({ logoImage: { data: request.imageInfo.data } }, function() {
+              applyLogoImage();
+              sendResponse({success: true});
+            });
+          }
+        });
+        return true; // Keep channel open for async
+      } else {
+        applyLogoImage();
+        sendResponse({success: true});
+      }
+    } else if (request.action === 'removeLogoImage') {
+      chrome.storage.local.remove('logoImage', function() {
+        removeLogoImage();
+      });
+      sendResponse({success: true});
+    } else if (request.action === 'loadDirectoryImage') {
+      // Popup already set ref in storage; apply directory image
+      // If imageInfo is provided, use it directly for immediate display
+      if (request.imageInfo && request.imageInfo.data) {
+        chrome.storage.local.get(['directoryImage'], function(result) {
+          if (result.directoryImage) {
+            // Use the provided image data for immediate display
+            const scale = result.directoryImage.scale !== undefined ? result.directoryImage.scale : (request.imageInfo.scale !== undefined ? request.imageInfo.scale : 100);
+            const xPos = result.directoryImage.x !== undefined ? result.directoryImage.x : (request.imageInfo.x !== undefined ? request.imageInfo.x : 20);
+            const yPos = result.directoryImage.y !== undefined ? result.directoryImage.y : (request.imageInfo.y !== undefined ? request.imageInfo.y : 0);
+            
+            // Temporarily add data to ref for immediate display
+            const tempRef = { ...result.directoryImage, data: request.imageInfo.data, scale: scale, x: xPos, y: yPos };
+            chrome.storage.local.set({ directoryImage: tempRef }, function() {
+              applyDirectoryImage();
+              sendResponse({success: true});
+            });
+          } else {
+            // No ref in storage, but we have imageInfo - create one
+            const scale = request.imageInfo.scale !== undefined ? request.imageInfo.scale : 100;
+            const xPos = request.imageInfo.x !== undefined ? request.imageInfo.x : 20;
+            const yPos = request.imageInfo.y !== undefined ? request.imageInfo.y : 0;
+            chrome.storage.local.set({ directoryImage: { data: request.imageInfo.data, scale: scale, x: xPos, y: yPos } }, function() {
+              applyDirectoryImage();
+              sendResponse({success: true});
+            });
+          }
+        });
+        return true; // Keep channel open for async
+      } else {
+        // No imageInfo, just reload from storage
+        applyDirectoryImage();
+        sendResponse({success: true});
+      }
+    } else if (request.action === 'removeDirectoryImage') {
+      // Remove directory image from storage, then reload
+      chrome.storage.local.remove('directoryImage', function() {
+        removeDirectoryImage();
+        sendResponse({success: true});
+      });
+      return true; // Keep channel open for async
+    } else if (request.action === 'updateDirectoryImageScale' || request.action === 'updateDirectoryImagePosition') {
+      // Update scale and/or position of directory image
+      chrome.storage.local.get(['directoryImage'], function(result) {
+        if (result.directoryImage) {
+          if (request.scale !== undefined) {
+            result.directoryImage.scale = request.scale;
+          }
+          if (request.x !== undefined) {
+            result.directoryImage.x = request.x;
+          }
+          if (request.y !== undefined) {
+            result.directoryImage.y = request.y;
+          }
+          chrome.storage.local.set({ directoryImage: result.directoryImage }, function() {
+            applyDirectoryImage();
+            sendResponse({success: true});
+          });
+        } else {
+          sendResponse({success: true});
+        }
+      });
+      return true; // Keep channel open for async
+    }
+    // For synchronous handlers, return false
+    return false;
+  });
+
+  // Apply logo clickability when DOM is ready
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function() {
+      makeLogoClickable();
+      loadBackgroundMusic();
+      applyDirectoryImage();
+      applyLogoImage();
+    });
+  
   // Listen for navigation events (Populi uses AJAX navigation)
   let lastUrl = window.location.href;
   const checkUrlChange = function() {
@@ -2710,5 +2961,6 @@
   } else {
     makeLogoClickable();
     loadBackgroundMusic();
+    applyLogoImage();
   }
 })();
