@@ -183,6 +183,31 @@
           <button id="useDefaultLogo" class="reset-btn" style="width: 100%; padding: 8px; background: #667eea; color: white; border: none; margin-bottom: 10px;">Use Default Shield Logo</button>
           <button id="removeLogoImage" class="reset-btn" style="width: 100%; padding: 8px; background: #ff4757; color: white; border: none; display: none;">Remove Custom Logo</button>
         </div>
+        <div class="menu-section" style="margin-top: 15px; padding: 10px; background: #f0f0f0; border-radius: 6px;">
+          <h3 style="font-size: 14px; margin-bottom: 10px; color: #555;">Custom Cursor</h3>
+          <p style="font-size: 11px; color: #666; margin-bottom: 10px;">Replace the mouse with custom images. Normal = default; Clicking = while pressed.</p>
+          <div style="margin-bottom: 10px;">
+            <label style="font-size: 11px; color: #666; display: block; margin-bottom: 4px;">Normal cursor:</label>
+            <div class="font-upload-area" id="cursorNormalUploadArea" style="border: 2px dashed #ccc; border-radius: 6px; padding: 10px; text-align: center; cursor: pointer; background: white; transition: all 0.2s;">
+              <p style="margin: 0; color: #666; font-size: 11px;">Drop or click • .png, .gif, .webp</p>
+              <input type="file" id="cursorNormalFileInput" accept=".jpg,.jpeg,.png,.gif,.cur,.webp" style="display: none;">
+            </div>
+          </div>
+          <div style="margin-bottom: 10px;">
+            <label style="font-size: 11px; color: #666; display: block; margin-bottom: 4px;">Clicking cursor (optional):</label>
+            <div class="font-upload-area" id="cursorClickingUploadArea" style="border: 2px dashed #ccc; border-radius: 6px; padding: 10px; text-align: center; cursor: pointer; background: white; transition: all 0.2s;">
+              <p style="margin: 0; color: #666; font-size: 11px;">Drop or click • .png, .gif, .webp</p>
+              <input type="file" id="cursorClickingFileInput" accept=".png,.cur" style="display: none;">
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
+            <label for="cursorSize" style="font-size: 11px; color: #666; flex: 1;">Size (px):</label>
+            <input type="range" id="cursorSize" min="16" max="96" value="32" step="4" style="flex: 2;">
+            <span id="cursorSizeValue" style="font-size: 11px; color: #667eea; min-width: 36px; text-align: right;">32px</span>
+          </div>
+          <div id="cursorInfo" style="margin-top: 8px; font-size: 11px; color: #666; margin-bottom: 8px;"></div>
+          <button id="removeCursor" class="reset-btn" style="width: 100%; padding: 8px; background: #ff4757; color: white; border: none; display: none;">Remove Custom Cursor</button>
+        </div>
         <div class="color-control">
           <label for="textColor">Text Color:</label>
           <input type="color" id="textColor">

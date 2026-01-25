@@ -1815,6 +1815,7 @@
     makeLogoClickable();
     makeHeaderTextClickable();
     applyLogoImage();
+    applyCursor();
     // Re-check directory image on content changes (in case page loads dynamically)
     // Only check if URL suggests we might be on directory page
     if (isDirectoryPage()) {
@@ -2728,7 +2729,166 @@
       }
     }
   }
-  
+
+  // Custom cursor overlay
+  let cursorOverlay = null;
+  let cursorNormalImg = null;
+  let cursorClickingImg = null;
+  let cursorNormalData = null;
+  let cursorClickingData = null;
+  let cursorSizePx = 32;
+  let cursorMouseDown = false;
+  let cursorMoveHandler = null;
+  let cursorDownHandler = null;
+  let cursorUpHandler = null;
+  let cursorLeaveHandler = null;
+
+  function ensureCursorOverlay() {
+    if (cursorOverlay) {
+      if (!document.body.contains(cursorOverlay) && document.body) {
+        document.body.appendChild(cursorOverlay);
+      }
+      return;
+    }
+    cursorOverlay = document.createElement('div');
+    cursorOverlay.id = 'mod-uli-cursor-overlay';
+    cursorNormalImg = document.createElement('img');
+    cursorNormalImg.alt = '';
+    cursorNormalImg.setAttribute('aria-hidden', 'true');
+    cursorClickingImg = document.createElement('img');
+    cursorClickingImg.alt = '';
+    cursorClickingImg.setAttribute('aria-hidden', 'true');
+    cursorOverlay.appendChild(cursorNormalImg);
+    cursorOverlay.appendChild(cursorClickingImg);
+    cursorOverlay.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2147483647;overflow:hidden;';
+    cursorNormalImg.style.cssText = 'position:fixed;left:0;top:0;width:' + cursorSizePx + 'px;height:auto;max-width:' + cursorSizePx + 'px;max-height:' + cursorSizePx + 'px;object-fit:contain;pointer-events:none;display:block;';
+    cursorClickingImg.style.cssText = 'position:fixed;left:0;top:0;width:' + cursorSizePx + 'px;height:auto;max-width:' + cursorSizePx + 'px;max-height:' + cursorSizePx + 'px;object-fit:contain;pointer-events:none;display:none;';
+    if (document.body) {
+      document.body.appendChild(cursorOverlay);
+    } else {
+      const iv = setInterval(function() {
+        if (document.body) {
+          document.body.appendChild(cursorOverlay);
+          clearInterval(iv);
+        }
+      }, 50);
+    }
+  }
+
+  function updateCursorPosition(e) {
+    if (!cursorOverlay || !cursorNormalImg) return;
+    const x = e.clientX - cursorSizePx / 2;
+    const y = e.clientY - cursorSizePx / 2;
+    cursorNormalImg.style.left = x + 'px';
+    cursorNormalImg.style.top = y + 'px';
+    cursorClickingImg.style.left = x + 'px';
+    cursorClickingImg.style.top = y + 'px';
+  }
+
+  function setCursorSize(size) {
+    cursorSizePx = Math.max(16, Math.min(96, size || 32));
+    if (cursorNormalImg) {
+      cursorNormalImg.style.width = cursorSizePx + 'px';
+      cursorNormalImg.style.maxWidth = cursorSizePx + 'px';
+      cursorNormalImg.style.maxHeight = cursorSizePx + 'px';
+    }
+    if (cursorClickingImg) {
+      cursorClickingImg.style.width = cursorSizePx + 'px';
+      cursorClickingImg.style.maxWidth = cursorSizePx + 'px';
+      cursorClickingImg.style.maxHeight = cursorSizePx + 'px';
+    }
+  }
+
+  function showCursorClicking(show) {
+    cursorMouseDown = !!show;
+    if (!cursorNormalImg || !cursorClickingImg) return;
+    if (cursorClickingData && show) {
+      cursorNormalImg.style.display = 'none';
+      cursorClickingImg.style.display = 'block';
+    } else {
+      cursorNormalImg.style.display = 'block';
+      cursorClickingImg.style.display = 'none';
+    }
+  }
+
+  function applyCursor() {
+    chrome.storage.local.get(['cursor'], function(r) {
+      const c = r.cursor;
+      if (!c || !c.normalId) {
+        removeCursor();
+        return;
+      }
+      const size = c.size || 32;
+      setCursorSize(size);
+      moduliGetMedia(MODULI_STORES.IMAGES, c.normalId, function(_, item) {
+        if (!item || !item.data) {
+          removeCursor();
+          return;
+        }
+        cursorNormalData = item.data;
+        cursorClickingData = null;
+        if (c.clickingId) {
+          moduliGetMedia(MODULI_STORES.IMAGES, c.clickingId, function(_, clickItem) {
+            if (clickItem && clickItem.data) cursorClickingData = clickItem.data;
+            useCursorImages();
+          });
+        } else {
+          useCursorImages();
+        }
+      });
+    });
+  }
+
+  function useCursorImages() {
+    ensureCursorOverlay();
+    cursorNormalImg.src = cursorNormalData;
+    cursorClickingImg.src = cursorClickingData || cursorNormalData;
+    showCursorClicking(false);
+    if (!document.body) return;
+    let style = document.getElementById('mod-uli-cursor-none-style');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'mod-uli-cursor-none-style';
+      style.textContent = 'body, body * { cursor: none !important; }';
+      document.head.appendChild(style);
+    }
+    if (!cursorMoveHandler) {
+      cursorMoveHandler = function(e) { updateCursorPosition(e); };
+      cursorDownHandler = function() { showCursorClicking(true); };
+      cursorUpHandler = function() { showCursorClicking(false); };
+      cursorLeaveHandler = function() { showCursorClicking(false); };
+    }
+    document.addEventListener('mousemove', cursorMoveHandler, { passive: true });
+    document.addEventListener('mousedown', cursorDownHandler, true);
+    document.addEventListener('mouseup', cursorUpHandler, true);
+    document.addEventListener('mouseleave', cursorLeaveHandler, true);
+    window.addEventListener('blur', cursorLeaveHandler);
+  }
+
+  function removeCursor() {
+    cursorNormalData = null;
+    cursorClickingData = null;
+    const style = document.getElementById('mod-uli-cursor-none-style');
+    if (style && style.parentNode) style.parentNode.removeChild(style);
+    if (cursorMoveHandler) {
+      document.removeEventListener('mousemove', cursorMoveHandler);
+      document.removeEventListener('mousedown', cursorDownHandler);
+      document.removeEventListener('mouseup', cursorUpHandler);
+      document.removeEventListener('mouseleave', cursorLeaveHandler);
+      window.removeEventListener('blur', cursorLeaveHandler);
+      cursorMoveHandler = null;
+      cursorDownHandler = null;
+      cursorUpHandler = null;
+      cursorLeaveHandler = null;
+    }
+    if (cursorOverlay && cursorOverlay.parentNode) {
+      cursorOverlay.parentNode.removeChild(cursorOverlay);
+    }
+    cursorOverlay = null;
+    cursorNormalImg = null;
+    cursorClickingImg = null;
+  }
+
   // Listen for messages from popup
   chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
     if (request.action === 'loadMusic') {
@@ -2931,6 +3091,32 @@
         }
       });
       return true; // Keep channel open for async
+    } else if (request.action === 'loadCursor') {
+      if (request.normalData) {
+        cursorNormalData = request.normalData;
+        cursorClickingData = request.clickingData || null;
+        setCursorSize(request.size || 32);
+        useCursorImages();
+      } else {
+        applyCursor();
+      }
+      sendResponse({success: true});
+    } else if (request.action === 'removeCursor') {
+      removeCursor();
+      sendResponse({success: true});
+    } else if (request.action === 'updateCursorSize') {
+      setCursorSize(request.size);
+      if (cursorOverlay && cursorNormalImg) {
+        cursorNormalImg.style.width = cursorSizePx + 'px';
+        cursorNormalImg.style.maxWidth = cursorSizePx + 'px';
+        cursorNormalImg.style.maxHeight = cursorSizePx + 'px';
+        if (cursorClickingImg) {
+          cursorClickingImg.style.width = cursorSizePx + 'px';
+          cursorClickingImg.style.maxWidth = cursorSizePx + 'px';
+          cursorClickingImg.style.maxHeight = cursorSizePx + 'px';
+        }
+      }
+      sendResponse({success: true});
     }
     // For synchronous handlers, return false
     return false;
@@ -2944,6 +3130,7 @@
       loadBackgroundMusic();
       applyDirectoryImage();
       applyLogoImage();
+      applyCursor();
     });
   
   // Listen for navigation events (Populi uses AJAX navigation)
@@ -2981,7 +3168,9 @@
   }, true);
   } else {
     makeLogoClickable();
+    makeHeaderTextClickable();
     loadBackgroundMusic();
     applyLogoImage();
+    applyCursor();
   }
 })();

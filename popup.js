@@ -3,46 +3,104 @@
 
 const MODULI_STORES = { IMAGES: 'images', MUSIC: 'music', CLICK_SOUNDS: 'clickSounds', PRESET_MEDIA: 'presetMedia' };
 
+function isPopuliTabUrl(url) {
+  const u = (url || '').toLowerCase();
+  return u.includes('populi.co') || u.includes('populiweb.com');
+}
+
+function sendToPopuliTab(message, callback) {
+  chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
+    if (!tabs || !tabs[0]) {
+      if (typeof callback === 'function') callback(false);
+      return;
+    }
+    const tab = tabs[0];
+    if (!isPopuliTabUrl(tab.url)) {
+      if (typeof callback === 'function') callback(false);
+      return;
+    }
+    chrome.tabs.sendMessage(tab.id, message, function() {
+      if (chrome.runtime.lastError) {
+        if (typeof callback === 'function') callback(false);
+        return;
+      }
+      if (typeof callback === 'function') callback(true);
+    });
+  });
+}
+
 function moduliGetMedia(store, id, cb) {
   chrome.runtime.sendMessage({ action: 'moduli_getMedia', store, id }, function(r) {
+    if (chrome.runtime.lastError) {
+      cb(chrome.runtime.lastError.message || 'Connection error', null);
+      return;
+    }
     if (r && r.error) cb(r.error, null);
     else cb(null, r && r.item);
   });
 }
 function moduliPutMedia(store, item, cb) {
   chrome.runtime.sendMessage({ action: 'moduli_putMedia', store, item }, function(r) {
+    if (chrome.runtime.lastError) {
+      cb(chrome.runtime.lastError.message || 'Connection error');
+      return;
+    }
     cb(r && r.error || null);
   });
 }
 function moduliDeleteMedia(store, id, cb) {
   chrome.runtime.sendMessage({ action: 'moduli_deleteMedia', store, id }, function(r) {
+    if (chrome.runtime.lastError) {
+      cb(chrome.runtime.lastError.message || 'Connection error');
+      return;
+    }
     cb(r && r.error || null);
   });
 }
 function moduliListMedia(store, cb) {
   chrome.runtime.sendMessage({ action: 'moduli_listMedia', store }, function(r) {
+    if (chrome.runtime.lastError) {
+      cb(chrome.runtime.lastError.message || 'Connection error', []);
+      return;
+    }
     if (r && r.error) cb(r.error, []);
     else cb(null, r && r.items || []);
   });
 }
 function moduliGetPresetMedia(name, cb) {
   chrome.runtime.sendMessage({ action: 'moduli_getPresetMedia', presetName: name }, function(r) {
+    if (chrome.runtime.lastError) {
+      cb(chrome.runtime.lastError.message || 'Connection error', null);
+      return;
+    }
     if (r && r.error) cb(r.error, null);
     else cb(null, r && r.media || null);
   });
 }
 function moduliPutPresetMedia(name, media, cb) {
   chrome.runtime.sendMessage({ action: 'moduli_putPresetMedia', presetName: name, media }, function(r) {
+    if (chrome.runtime.lastError) {
+      cb(chrome.runtime.lastError.message || 'Connection error');
+      return;
+    }
     cb(r && r.error || null);
   });
 }
 function moduliDeletePresetMedia(name, cb) {
   chrome.runtime.sendMessage({ action: 'moduli_deletePresetMedia', presetName: name }, function(r) {
+    if (chrome.runtime.lastError) {
+      cb(chrome.runtime.lastError.message || 'Connection error');
+      return;
+    }
     cb(r && r.error || null);
   });
 }
 function moduliGetStorageUsage(cb) {
   chrome.runtime.sendMessage({ action: 'moduli_getStorageUsage' }, function(r) {
+    if (chrome.runtime.lastError) {
+      cb(chrome.runtime.lastError.message || 'Connection error', null);
+      return;
+    }
     if (r && r.error) cb(r.error, null);
     else cb(null, r);
   });
@@ -210,22 +268,19 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // Clear background image, music, click sound, directory image, and logo image when switching to default presets
     // For default presets, explicitly disable music
-    chrome.storage.local.remove(['backgroundImage', 'clickSound', 'directoryImage', 'logoImage', 'backgroundMusic'], function() {
-      // Send message to content script to remove background image, music, click sound, directory image, and logo image
-      chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-        if (tabs[0]) {
-          chrome.tabs.sendMessage(tabs[0].id, {action: 'removeMusic'});
-          chrome.tabs.sendMessage(tabs[0].id, {action: 'removeBackgroundImage'});
-          chrome.tabs.sendMessage(tabs[0].id, {action: 'removeClickSound'});
-          chrome.tabs.sendMessage(tabs[0].id, {action: 'removeDirectoryImage'});
-          chrome.tabs.sendMessage(tabs[0].id, {action: 'removeLogoImage'});
-        }
-      });
+    chrome.storage.local.remove(['backgroundImage', 'clickSound', 'directoryImage', 'logoImage', 'backgroundMusic', 'cursor'], function() {
+      sendToPopuliTab({action: 'removeMusic'});
+      sendToPopuliTab({action: 'removeBackgroundImage'});
+      sendToPopuliTab({action: 'removeClickSound'});
+      sendToPopuliTab({action: 'removeDirectoryImage'});
+      sendToPopuliTab({action: 'removeLogoImage'});
+      sendToPopuliTab({action: 'removeCursor'});
       updateBackgroundImageInfo();
       updateMusicInfo(); // This will set toggle to false when backgroundMusic is null
       updateClickSoundInfo();
       updateLogoImageInfo();
       updateDirectoryImageInfo();
+      updateCursorInfo();
     });
     
     // Clear all custom settings when theme changes, but preserve theme display
@@ -609,11 +664,7 @@ document.addEventListener('DOMContentLoaded', function() {
         showStatus('Image applied!');
         updateBackgroundImageInfo();
         updateSavedImagesList();
-        chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-          if (tabs[0]) {
-            chrome.tabs.sendMessage(tabs[0].id, { action: 'loadBackgroundImage', imageInfo: image });
-          }
-        });
+        sendToPopuliTab({ action: 'loadBackgroundImage', imageInfo: image });
       });
     });
   }
@@ -630,9 +681,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         if (wasCurrent) {
           chrome.storage.local.remove('backgroundImage', function() {
-            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-              if (tabs[0]) chrome.tabs.sendMessage(tabs[0].id, { action: 'removeBackgroundImage' });
-            });
+            sendToPopuliTab({ action: 'removeBackgroundImage' });
             updateBackgroundImageInfo();
           });
         }
@@ -684,9 +733,7 @@ document.addEventListener('DOMContentLoaded', function() {
       const id = r.directoryImage && r.directoryImage.id;
       function done() {
         chrome.storage.local.remove('directoryImage', function() {
-          chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-            if (tabs[0]) chrome.tabs.sendMessage(tabs[0].id, {action: 'removeDirectoryImage'});
-          });
+          sendToPopuliTab({action: 'removeDirectoryImage'});
           updateDirectoryImageInfo();
         });
       }
@@ -741,9 +788,7 @@ document.addEventListener('DOMContentLoaded', function() {
           updateDirectoryImageInfo();
           moduliGetMedia(MODULI_STORES.IMAGES, dirId, function(_, item) {
             if (!item) return;
-            chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
-              if (tabs[0]) chrome.tabs.sendMessage(tabs[0].id, { action: 'loadDirectoryImage', imageInfo: item });
-            });
+            sendToPopuliTab({ action: 'loadDirectoryImage', imageInfo: item });
           });
         });
       });
@@ -804,12 +849,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (result.directoryImage) {
           result.directoryImage.scale = scale;
           chrome.storage.local.set({ directoryImage: result.directoryImage }, function() {
-            // Send message to content script to update scale
-            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-              if (tabs[0]) {
-                chrome.tabs.sendMessage(tabs[0].id, {action: 'updateDirectoryImagePosition', scale: scale, x: result.directoryImage.x !== undefined ? result.directoryImage.x : 20, y: result.directoryImage.y !== undefined ? result.directoryImage.y : 0});
-              }
-            });
+            sendToPopuliTab({action: 'updateDirectoryImagePosition', scale: scale, x: result.directoryImage.x !== undefined ? result.directoryImage.x : 20, y: result.directoryImage.y !== undefined ? result.directoryImage.y : 0});
           });
         }
       });
@@ -828,12 +868,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (result.directoryImage) {
           result.directoryImage.x = xPos;
           chrome.storage.local.set({ directoryImage: result.directoryImage }, function() {
-            // Send message to content script to update position
-            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-              if (tabs[0]) {
-                chrome.tabs.sendMessage(tabs[0].id, {action: 'updateDirectoryImagePosition', scale: result.directoryImage.scale !== undefined ? result.directoryImage.scale : 100, x: xPos, y: result.directoryImage.y !== undefined ? result.directoryImage.y : 0});
-              }
-            });
+            sendToPopuliTab({action: 'updateDirectoryImagePosition', scale: result.directoryImage.scale !== undefined ? result.directoryImage.scale : 100, x: xPos, y: result.directoryImage.y !== undefined ? result.directoryImage.y : 0});
           });
         }
       });
@@ -852,12 +887,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (result.directoryImage) {
           result.directoryImage.y = yPos;
           chrome.storage.local.set({ directoryImage: result.directoryImage }, function() {
-            // Send message to content script to update position
-            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-              if (tabs[0]) {
-                chrome.tabs.sendMessage(tabs[0].id, {action: 'updateDirectoryImagePosition', scale: result.directoryImage.scale !== undefined ? result.directoryImage.scale : 100, x: result.directoryImage.x !== undefined ? result.directoryImage.x : 20, y: yPos});
-              }
-            });
+            sendToPopuliTab({action: 'updateDirectoryImagePosition', scale: result.directoryImage.scale !== undefined ? result.directoryImage.scale : 100, x: result.directoryImage.x !== undefined ? result.directoryImage.x : 20, y: yPos});
           });
         }
       });
@@ -944,11 +974,7 @@ document.addEventListener('DOMContentLoaded', function() {
         chrome.storage.local.set({ logoImage: { id: logoId } }, function() {
           showStatus('Logo image uploaded successfully!');
           updateLogoImageInfo();
-          chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-            if (tabs[0]) {
-              chrome.tabs.sendMessage(tabs[0].id, { action: 'loadLogoImage', imageInfo: imageInfo });
-            }
-          });
+          sendToPopuliTab({ action: 'loadLogoImage', imageInfo: imageInfo });
         });
       });
     };
@@ -984,17 +1010,13 @@ document.addEventListener('DOMContentLoaded', function() {
         if (id) {
           moduliDeleteMedia(MODULI_STORES.IMAGES, id, function() {
             chrome.storage.local.remove('logoImage', function() {
-              chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-                if (tabs[0]) chrome.tabs.sendMessage(tabs[0].id, {action: 'removeLogoImage'});
-              });
+              sendToPopuliTab({action: 'removeLogoImage'});
               updateLogoImageInfo();
             });
           });
         } else {
           chrome.storage.local.remove('logoImage', function() {
-            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-              if (tabs[0]) chrome.tabs.sendMessage(tabs[0].id, {action: 'removeLogoImage'});
-            });
+            sendToPopuliTab({action: 'removeLogoImage'});
             updateLogoImageInfo();
           });
         }
@@ -1032,11 +1054,7 @@ document.addEventListener('DOMContentLoaded', function() {
                   showStatus('Default shield logo applied!');
                 }
                 updateLogoImageInfo();
-                chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-                  if (tabs[0]) {
-                    chrome.tabs.sendMessage(tabs[0].id, { action: 'loadLogoImage', imageInfo: imageInfo });
-                  }
-                });
+                sendToPopuliTab({ action: 'loadLogoImage', imageInfo: imageInfo });
               });
             } else {
               if (!silent) {
@@ -1063,6 +1081,195 @@ document.addEventListener('DOMContentLoaded', function() {
   if (useDefaultLogoBtn) {
     useDefaultLogoBtn.addEventListener('click', function() {
       loadDefaultShieldLogo();
+    });
+  }
+
+  // Custom cursor
+  const cursorNormalUploadArea = document.getElementById('cursorNormalUploadArea');
+  const cursorNormalFileInput = document.getElementById('cursorNormalFileInput');
+  const cursorClickingUploadArea = document.getElementById('cursorClickingUploadArea');
+  const cursorClickingFileInput = document.getElementById('cursorClickingFileInput');
+  const cursorSizeInput = document.getElementById('cursorSize');
+  const cursorSizeValue = document.getElementById('cursorSizeValue');
+  const removeCursorBtn = document.getElementById('removeCursor');
+
+  function handleCursorNormalFile(file) {
+    const validTypes = ['.jpg', '.jpeg', '.png', '.gif', '.cur', '.webp'];
+    const fileExt = '.' + file.name.split('.').pop().toLowerCase();
+    if (!validTypes.includes(fileExt)) {
+      showStatus('Invalid file type. Use .png, .gif, .webp, or .cur.');
+      return;
+    }
+    const maxSize = 2 * 1024 * 1024; // 2MB for cursor
+    if (file.size > maxSize) {
+      showStatus('Cursor image too large. Use under 2MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const data = e.target.result;
+      const id = 'cursor_normal_' + Date.now();
+      const imageInfo = { id: id, data: data, fileName: file.name, type: file.type, size: file.size };
+      moduliPutMedia(MODULI_STORES.IMAGES, imageInfo, function(err) {
+        if (err) {
+          showStatus('Error saving cursor: ' + err);
+          return;
+        }
+        chrome.storage.local.get(['cursor'], function(r) {
+          const cur = r.cursor || { size: 32 };
+          cur.normalId = id;
+          chrome.storage.local.set({ cursor: cur }, function() {
+            showStatus('Normal cursor set!');
+            updateCursorInfo();
+            sendCursorToTab();
+          });
+        });
+      });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleCursorClickingFile(file) {
+    const validTypes = ['.jpg', '.jpeg', '.png', '.gif', '.cur', '.webp'];
+    const fileExt = '.' + file.name.split('.').pop().toLowerCase();
+    if (!validTypes.includes(fileExt)) {
+      showStatus('Invalid file type. Use .png, .gif, .webp, or .cur.');
+      return;
+    }
+    const maxSize = 2 * 1024 * 1024;
+    if (file.size > maxSize) {
+      showStatus('Cursor image too large. Use under 2MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const data = e.target.result;
+      const id = 'cursor_click_' + Date.now();
+      const imageInfo = { id: id, data: data, fileName: file.name, type: file.type, size: file.size };
+      moduliPutMedia(MODULI_STORES.IMAGES, imageInfo, function(err) {
+        if (err) {
+          showStatus('Error saving clicking cursor: ' + err);
+          return;
+        }
+        chrome.storage.local.get(['cursor'], function(r) {
+          const cur = r.cursor || { size: 32 };
+          if (!cur.normalId) {
+            showStatus('Set normal cursor first.');
+            return;
+          }
+          cur.clickingId = id;
+          chrome.storage.local.set({ cursor: cur }, function() {
+            showStatus('Clicking cursor set!');
+            updateCursorInfo();
+            sendCursorToTab();
+          });
+        });
+      });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function sendCursorToTab() {
+    chrome.storage.local.get(['cursor'], function(r) {
+      const c = r.cursor;
+      if (!c || !c.normalId) return;
+      const size = c.size || 32;
+      moduliGetMedia(MODULI_STORES.IMAGES, c.normalId, function(_, norm) {
+        if (!norm || !norm.data) return;
+        let clickData = null;
+        if (c.clickingId) {
+          moduliGetMedia(MODULI_STORES.IMAGES, c.clickingId, function(_, click) {
+            if (click && click.data) clickData = click.data;
+            sendToPopuliTab({ action: 'loadCursor', normalData: norm.data, clickingData: clickData, size: size });
+          });
+        } else {
+          sendToPopuliTab({ action: 'loadCursor', normalData: norm.data, clickingData: null, size: size });
+        }
+      });
+    });
+  }
+
+  function updateCursorInfo() {
+    chrome.storage.local.get(['cursor'], function(r) {
+      const info = document.getElementById('cursorInfo');
+      const removeBtn = document.getElementById('removeCursor');
+      const sizeEl = document.getElementById('cursorSize');
+      const sizeVal = document.getElementById('cursorSizeValue');
+      const c = r.cursor;
+      if (!c || !c.normalId) {
+        if (info) info.textContent = '';
+        if (removeBtn) removeBtn.style.display = 'none';
+        if (sizeEl) sizeEl.value = 32;
+        if (sizeVal) sizeVal.textContent = '32px';
+        return;
+      }
+      if (removeBtn) removeBtn.style.display = 'block';
+      const size = c.size || 32;
+      if (sizeEl) sizeEl.value = size;
+      if (sizeVal) sizeVal.textContent = size + 'px';
+      moduliGetMedia(MODULI_STORES.IMAGES, c.normalId, function(_, item) {
+        if (info) info.textContent = 'Normal: ' + (item ? item.fileName : '?') + (c.clickingId ? ' • Clicking: set' : '');
+      });
+    });
+  }
+
+  if (cursorNormalUploadArea) {
+    cursorNormalUploadArea.addEventListener('click', function() { if (cursorNormalFileInput) cursorNormalFileInput.click(); });
+    cursorNormalUploadArea.addEventListener('dragover', function(e) { e.preventDefault(); cursorNormalUploadArea.style.borderColor = '#667eea'; cursorNormalUploadArea.style.background = '#f0f4ff'; });
+    cursorNormalUploadArea.addEventListener('dragleave', function(e) { e.preventDefault(); cursorNormalUploadArea.style.borderColor = '#ccc'; cursorNormalUploadArea.style.background = 'white'; });
+    cursorNormalUploadArea.addEventListener('drop', function(e) {
+      e.preventDefault();
+      cursorNormalUploadArea.style.borderColor = '#ccc';
+      cursorNormalUploadArea.style.background = 'white';
+      if (e.dataTransfer.files.length > 0) handleCursorNormalFile(e.dataTransfer.files[0]);
+    });
+  }
+  if (cursorNormalFileInput) cursorNormalFileInput.addEventListener('change', function(e) { if (e.target.files.length > 0) handleCursorNormalFile(e.target.files[0]); });
+
+  if (cursorClickingUploadArea) {
+    cursorClickingUploadArea.addEventListener('click', function() { if (cursorClickingFileInput) cursorClickingFileInput.click(); });
+    cursorClickingUploadArea.addEventListener('dragover', function(e) { e.preventDefault(); cursorClickingUploadArea.style.borderColor = '#667eea'; cursorClickingUploadArea.style.background = '#f0f4ff'; });
+    cursorClickingUploadArea.addEventListener('dragleave', function(e) { e.preventDefault(); cursorClickingUploadArea.style.borderColor = '#ccc'; cursorClickingUploadArea.style.background = 'white'; });
+    cursorClickingUploadArea.addEventListener('drop', function(e) {
+      e.preventDefault();
+      cursorClickingUploadArea.style.borderColor = '#ccc';
+      cursorClickingUploadArea.style.background = 'white';
+      if (e.dataTransfer.files.length > 0) handleCursorClickingFile(e.dataTransfer.files[0]);
+    });
+  }
+  if (cursorClickingFileInput) cursorClickingFileInput.addEventListener('change', function(e) { if (e.target.files.length > 0) handleCursorClickingFile(e.target.files[0]); });
+
+  if (cursorSizeInput) {
+    cursorSizeInput.addEventListener('input', function() {
+      const size = parseInt(this.value, 10) || 32;
+      if (cursorSizeValue) cursorSizeValue.textContent = size + 'px';
+      chrome.storage.local.get(['cursor'], function(r) {
+        const c = r.cursor || {};
+        c.size = size;
+        chrome.storage.local.set({ cursor: c }, function() {
+          sendToPopuliTab({ action: 'updateCursorSize', size: size });
+        });
+      });
+    });
+  }
+
+  if (removeCursorBtn) {
+    removeCursorBtn.addEventListener('click', function() {
+      chrome.storage.local.get(['cursor'], function(r) {
+        const c = r.cursor;
+        const normId = c && c.normalId;
+        const clickId = c && c.clickingId;
+        function done() {
+          chrome.storage.local.remove('cursor', function() {
+            updateCursorInfo();
+            sendToPopuliTab({ action: 'removeCursor' });
+            showStatus('Custom cursor removed.');
+          });
+        }
+        if (normId) moduliDeleteMedia(MODULI_STORES.IMAGES, normId, function() {});
+        if (clickId) moduliDeleteMedia(MODULI_STORES.IMAGES, clickId, function() {});
+        done();
+      });
     });
   }
 
@@ -1148,9 +1355,7 @@ document.addEventListener('DOMContentLoaded', function() {
           showStatus('Background music uploaded and saved!');
           updateMusicInfo();
           updateSavedMusicList();
-          chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
-            if (tabs[0]) chrome.tabs.sendMessage(tabs[0].id, { action: 'loadMusic', musicData: audioData, musicEnabled: true, musicVolume: 0.5 });
-          });
+          sendToPopuliTab({ action: 'loadMusic', musicData: audioData, musicEnabled: true, musicVolume: 0.5 });
         });
       });
     };
@@ -1255,16 +1460,7 @@ document.addEventListener('DOMContentLoaded', function() {
         showStatus('Music applied!');
         updateMusicInfo();
         updateSavedMusicList();
-        chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
-          if (tabs[0]) {
-            chrome.tabs.sendMessage(tabs[0].id, {
-              action: 'loadMusic',
-              musicData: music.data,
-              musicEnabled: ref.enabled,
-              musicVolume: ref.volume
-            });
-          }
-        });
+        sendToPopuliTab({ action: 'loadMusic', musicData: music.data, musicEnabled: ref.enabled, musicVolume: ref.volume });
       });
     });
   }
@@ -1281,9 +1477,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         if (wasCurrent) {
           chrome.storage.local.remove('backgroundMusic', function() {
-            chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
-              if (tabs[0]) chrome.tabs.sendMessage(tabs[0].id, { action: 'removeMusic' });
-            });
+            sendToPopuliTab({ action: 'removeMusic' });
             updateMusicInfo();
           });
         }
@@ -1321,21 +1515,7 @@ document.addEventListener('DOMContentLoaded', function() {
             console.log('Mod-uli: Saved enabled state:', result.backgroundMusic.enabled);
             showStatus(isEnabled ? 'Music enabled' : 'Music disabled');
             
-            // Send direct message to content script
-            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-              if (tabs[0]) {
-                chrome.tabs.sendMessage(tabs[0].id, {
-                  action: isEnabled ? 'playMusic' : 'pauseMusic'
-                }, function(response) {
-                  if (chrome.runtime.lastError) {
-                    console.log('Error sending toggle message:', chrome.runtime.lastError.message);
-                    // Storage change listener will handle it as backup
-                  } else {
-                    console.log('Toggle message sent successfully');
-                  }
-                });
-              }
-            });
+            sendToPopuliTab({ action: isEnabled ? 'playMusic' : 'pauseMusic' });
           });
         } else {
           // No music loaded, can't toggle
@@ -1368,21 +1548,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
       });
       
-      // Send volume change to content script immediately
-      chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-        if (tabs[0]) {
-          chrome.tabs.sendMessage(tabs[0].id, {
-            action: 'setVolume',
-            volume: volume
-          }, function(response) {
-            if (chrome.runtime.lastError) {
-              console.log('Error setting volume:', chrome.runtime.lastError.message);
-            } else {
-              console.log('Mod-uli: Volume set to:', volume);
-            }
-          });
-        }
-      });
+      sendToPopuliTab({ action: 'setVolume', volume: volume });
     });
     
     // Also update on change (when user releases slider)
@@ -1396,11 +1562,7 @@ document.addEventListener('DOMContentLoaded', function() {
     chrome.storage.local.remove('backgroundMusic', function() {
       showStatus('Background music removed!');
       updateMusicInfo();
-      chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-        if (tabs[0]) {
-          chrome.tabs.sendMessage(tabs[0].id, {action: 'removeMusic'});
-        }
-      });
+      sendToPopuliTab({action: 'removeMusic'});
     });
   });
   
@@ -1564,9 +1726,7 @@ document.addEventListener('DOMContentLoaded', function() {
         chrome.storage.local.remove('clickSound', function() {
           showStatus('Click sound removed!');
           updateClickSoundInfo();
-          chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
-            if (tabs[0]) chrome.tabs.sendMessage(tabs[0].id, { action: 'removeClickSound' });
-          });
+          sendToPopuliTab({ action: 'removeClickSound' });
         });
       }
       if (id) moduliDeleteMedia(MODULI_STORES.CLICK_SOUNDS, id, function() { done(); });
@@ -1607,6 +1767,7 @@ document.addEventListener('DOMContentLoaded', function() {
   updateClickSoundInfo();
   updateDirectoryImageInfo();
   updateLogoImageInfo();
+  updateCursorInfo();
   updateSavedImagesList();
   updateSavedMusicList();
   updateStorageUsage();
@@ -1791,13 +1952,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const obj = {};
     obj[key] = value;
     chrome.storage.sync.set(obj);
-    
-    // Notify content script to update
-    chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-      if (tabs[0]) {
-        chrome.tabs.sendMessage(tabs[0].id, {action: 'updateStyles'});
-      }
-    });
+    sendToPopuliTab({action: 'updateStyles'});
   }
 
   function showStatus(message) {
@@ -1833,7 +1988,7 @@ document.addEventListener('DOMContentLoaded', function() {
       'borderRadius',
       'spacing'
     ], function(result) {
-      chrome.storage.local.get(['backgroundImage', 'backgroundMusic', 'clickSound', 'directoryImage', 'logoImage'], function(localResult) {
+      chrome.storage.local.get(['backgroundImage', 'backgroundMusic', 'clickSound', 'directoryImage', 'logoImage', 'cursor'], function(localResult) {
         let musicEnabled = false;
         let musicVolume = 0.5;
         if (localResult.backgroundMusic) {
@@ -1847,6 +2002,8 @@ document.addEventListener('DOMContentLoaded', function() {
           hasClickSound: !!(localResult.clickSound && (localResult.clickSound.id || localResult.clickSound.data)),
           hasDirectoryImage: !!(localResult.directoryImage && (localResult.directoryImage.id || localResult.directoryImage.data)),
           hasLogoImage: !!(localResult.logoImage && (localResult.logoImage.id || localResult.logoImage.data)),
+          hasCursor: !!(localResult.cursor && (localResult.cursor.normalId || localResult.cursor.normalData)),
+          cursorSize: (localResult.cursor && localResult.cursor.size) || 32,
           musicEnabled: musicEnabled,
           musicVolume: musicVolume
         };
@@ -1909,6 +2066,24 @@ document.addEventListener('DOMContentLoaded', function() {
               pending++;
               moduliGetMedia(MODULI_STORES.IMAGES, localResult.logoImage.id, function(_, item) {
                 if (item) presetMedia.logoImage = item;
+                checkDone();
+              });
+            }
+            if (localResult.cursor && localResult.cursor.normalId) {
+              const size = localResult.cursor.size || 32;
+              const normId = localResult.cursor.normalId;
+              const clickId = localResult.cursor.clickingId;
+              pending++;
+              moduliGetMedia(MODULI_STORES.IMAGES, normId, function(_, item) {
+                if (item) presetMedia.cursorNormal = item;
+                presetMedia.cursorSize = size;
+                if (clickId) {
+                  pending++;
+                  moduliGetMedia(MODULI_STORES.IMAGES, clickId, function(_, cItem) {
+                    if (cItem) presetMedia.cursorClicking = cItem;
+                    checkDone();
+                  });
+                }
                 checkDone();
               });
             }
@@ -1984,43 +2159,40 @@ document.addEventListener('DOMContentLoaded', function() {
         if (preset.spacing !== undefined) settingsToApply.spacing = preset.spacing;
 
         chrome.storage.sync.set(settingsToApply, function() {
-          chrome.storage.local.remove(['backgroundImage', 'backgroundMusic', 'clickSound', 'directoryImage', 'logoImage'], function() {
-            chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
-              if (tabs[0]) {
-                chrome.tabs.sendMessage(tabs[0].id, { action: 'removeMusic' });
-                chrome.tabs.sendMessage(tabs[0].id, { action: 'removeBackgroundImage' });
-                chrome.tabs.sendMessage(tabs[0].id, { action: 'removeClickSound' });
-                chrome.tabs.sendMessage(tabs[0].id, { action: 'removeDirectoryImage' });
-              }
-            });
-            
+          chrome.storage.local.remove(['backgroundImage', 'backgroundMusic', 'clickSound', 'directoryImage', 'logoImage', 'cursor'], function() {
+            sendToPopuliTab({ action: 'removeMusic' });
+            sendToPopuliTab({ action: 'removeBackgroundImage' });
+            sendToPopuliTab({ action: 'removeClickSound' });
+            sendToPopuliTab({ action: 'removeDirectoryImage' });
+            sendToPopuliTab({ action: 'removeCursor' });
+
             moduliGetPresetMedia(name, function(err, presetMedia) {
               const pm = presetMedia || {};
               const localSettings = {};
-              const toSend = { bgImg: null, music: null, click: null, dirImg: null, logoImg: null };
+              const toSend = { bgImg: null, music: null, click: null, dirImg: null, logoImg: null, cursor: null };
               
               function apply() {
                 chrome.storage.local.set(localSettings, function() {
                   setTimeout(function() {
-                    chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
-                      if (!tabs[0]) return;
-                      if (toSend.bgImg) chrome.tabs.sendMessage(tabs[0].id, { action: 'loadBackgroundImage', imageInfo: toSend.bgImg });
-                      else chrome.tabs.sendMessage(tabs[0].id, { action: 'removeBackgroundImage' });
-                      if (toSend.music) chrome.tabs.sendMessage(tabs[0].id, { action: 'loadMusic', musicData: toSend.music.data, musicEnabled: preset.musicEnabled !== undefined ? preset.musicEnabled : false, musicVolume: preset.musicVolume !== undefined ? preset.musicVolume : 0.5 });
-                      else chrome.tabs.sendMessage(tabs[0].id, { action: 'removeMusic' });
-                      if (toSend.click) chrome.tabs.sendMessage(tabs[0].id, { action: 'loadClickSound', clickSoundData: toSend.click.data, clickSoundVolume: toSend.click.volume !== undefined ? toSend.click.volume : 0.5, clickSoundEnabled: toSend.click.enabled !== false, clickSoundCooldown: toSend.click.cooldown !== undefined ? toSend.click.cooldown : 0 });
-                      else chrome.tabs.sendMessage(tabs[0].id, { action: 'removeClickSound' });
-                      if (toSend.dirImg) chrome.tabs.sendMessage(tabs[0].id, { action: 'loadDirectoryImage', imageInfo: toSend.dirImg });
-                      else chrome.tabs.sendMessage(tabs[0].id, { action: 'removeDirectoryImage' });
-                      if (toSend.logoImg) chrome.tabs.sendMessage(tabs[0].id, { action: 'loadLogoImage', imageInfo: toSend.logoImg });
-                      else chrome.tabs.sendMessage(tabs[0].id, { action: 'removeLogoImage' });
-                    });
+                    if (toSend.bgImg) sendToPopuliTab({ action: 'loadBackgroundImage', imageInfo: toSend.bgImg });
+                    else sendToPopuliTab({ action: 'removeBackgroundImage' });
+                    if (toSend.music) sendToPopuliTab({ action: 'loadMusic', musicData: toSend.music.data, musicEnabled: preset.musicEnabled !== undefined ? preset.musicEnabled : false, musicVolume: preset.musicVolume !== undefined ? preset.musicVolume : 0.5 });
+                    else sendToPopuliTab({ action: 'removeMusic' });
+                    if (toSend.click) sendToPopuliTab({ action: 'loadClickSound', clickSoundData: toSend.click.data, clickSoundVolume: toSend.click.volume !== undefined ? toSend.click.volume : 0.5, clickSoundEnabled: toSend.click.enabled !== false, clickSoundCooldown: toSend.click.cooldown !== undefined ? toSend.click.cooldown : 0 });
+                    else sendToPopuliTab({ action: 'removeClickSound' });
+                    if (toSend.dirImg) sendToPopuliTab({ action: 'loadDirectoryImage', imageInfo: toSend.dirImg });
+                    else sendToPopuliTab({ action: 'removeDirectoryImage' });
+                    if (toSend.logoImg) sendToPopuliTab({ action: 'loadLogoImage', imageInfo: toSend.logoImg });
+                    else sendToPopuliTab({ action: 'removeLogoImage' });
+                    if (toSend.cursor) sendToPopuliTab({ action: 'loadCursor', normalData: toSend.cursor.normalData, clickingData: toSend.cursor.clickingData, size: toSend.cursor.size });
+                    else sendToPopuliTab({ action: 'removeCursor' });
                   }, 200);
                   updateBackgroundImageInfo();
                   updateMusicInfo();
                   updateClickSoundInfo();
                   updateDirectoryImageInfo();
                   updateLogoImageInfo();
+                  updateCursorInfo();
                   if (preset.theme !== undefined) {
                     const themeValue = preset.theme || 'light'; // Default to light if no theme set
                     const idx = themes.findIndex(function(t) { return t.value === themeValue; });
@@ -2144,6 +2316,43 @@ document.addEventListener('DOMContentLoaded', function() {
                     localSettings.logoImage = { id: id };
                     toSend.logoImg = pm.logoImage;
                     done();
+                  }
+                });
+              }
+              if (preset.hasCursor && pm.cursorNormal && pm.cursorNormal.data) {
+                pending++;
+                const cursorSize = preset.cursorSize || pm.cursorSize || 32;
+                findExistingMedia(MODULI_STORES.IMAGES, pm.cursorNormal.fileName, pm.cursorNormal.size, function(existingNormId) {
+                  const normId = existingNormId || 'cursor_normal_' + Date.now();
+                  pm.cursorNormal.id = normId;
+                  function finish(clickId, clickData) {
+                    localSettings.cursor = { normalId: normId, clickingId: clickId || undefined, size: cursorSize };
+                    toSend.cursor = { normalData: pm.cursorNormal.data, clickingData: clickData || undefined, size: cursorSize };
+                    done();
+                  }
+                  function doClick() {
+                    if (pm.cursorClicking && pm.cursorClicking.data) {
+                      findExistingMedia(MODULI_STORES.IMAGES, pm.cursorClicking.fileName, pm.cursorClicking.size, function(existingClickId) {
+                        const clickId = existingClickId || 'cursor_click_' + Date.now();
+                        pm.cursorClicking.id = clickId;
+                        if (!existingClickId) {
+                          moduliPutMedia(MODULI_STORES.IMAGES, pm.cursorClicking, function() {
+                            finish(clickId, pm.cursorClicking.data);
+                          });
+                        } else {
+                          finish(clickId, pm.cursorClicking.data);
+                        }
+                      });
+                    } else {
+                      finish();
+                    }
+                  }
+                  if (!existingNormId) {
+                    moduliPutMedia(MODULI_STORES.IMAGES, pm.cursorNormal, function() {
+                      doClick();
+                    });
+                  } else {
+                    doClick();
                   }
                 });
               }
