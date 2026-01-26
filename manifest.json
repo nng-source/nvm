@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Mod-uli",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "description": "Customize the aesthetics of the Populi website with multiple theme options",
   "icons": {
     "16": "moduli_logo.png",

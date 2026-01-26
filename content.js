@@ -4,6 +4,15 @@
   'use strict';
   
   const MODULI_STORES = { IMAGES: 'images', MUSIC: 'music', CLICK_SOUNDS: 'clickSounds' };
+  const CONTEXT_INVALID = 'Extension context invalidated';
+
+  function isContextValid() {
+    try {
+      return typeof chrome !== 'undefined' && chrome.runtime && !!chrome.runtime.id;
+    } catch (_) {
+      return false;
+    }
+  }
   
   function moduliGetMedia(store, id, cb) {
     chrome.runtime.sendMessage({ action: 'moduli_getMedia', store, id }, function(r) {
@@ -20,13 +29,13 @@
   // Black loading overlay – covers page until our styles are applied (avoids Populi flash during nav)
   let loadingOverlay = null;
   let loadingOverlayHideTimer = null;
-  const LOADING_OVERLAY_MAX_MS = 3000;
+  const LOADING_OVERLAY_MAX_MS = 1000; // Reduced from 3000ms
 
   function ensureLoadingOverlay() {
     if (loadingOverlay) return loadingOverlay;
     const el = document.createElement('div');
     el.id = 'mod-uli-loading-overlay';
-    el.style.cssText = 'position:fixed;inset:0;background:#000;z-index:2147483646;pointer-events:auto;cursor:none;';
+    el.style.cssText = 'position:fixed;inset:0;background:#000;z-index:2147483646;pointer-events:auto;cursor:none;transition:opacity 0.15s ease-out;';
     const root = document.body || document.documentElement;
     if (root) root.appendChild(el);
     loadingOverlay = el;
@@ -54,9 +63,14 @@
       loadingOverlayHideTimer = null;
     }
     if (!loadingOverlay) return;
-    loadingOverlay.style.display = 'none';
-    loadingOverlay.style.visibility = 'hidden';
+    // Fade out quickly
     loadingOverlay.style.opacity = '0';
+    setTimeout(function() {
+      if (loadingOverlay) {
+        loadingOverlay.style.display = 'none';
+        loadingOverlay.style.visibility = 'hidden';
+      }
+    }, 150); // Match transition duration
   }
 
   if (typeof document !== 'undefined' && document.documentElement) {
@@ -75,16 +89,20 @@
 
   // Load saved preferences and apply them. Optional onDone() called when styles are applied.
   function applyStyles(onDone) {
-    chrome.storage.local.get(['customFonts', 'backgroundImage'], function(localResult) {
-      const customFonts = localResult.customFonts || {};
-      const backgroundImage = localResult.backgroundImage;
-      
-      if (document.head && Object.keys(customFonts).length > 0) {
-        let fontFaceCSS = '';
-        Object.keys(customFonts).forEach(fontName => {
-          const font = customFonts[fontName];
-          const format = font.format === 'woff' ? 'woff' : font.format === 'woff2' ? 'woff2' : 'truetype';
-          fontFaceCSS += `
+    if (!isContextValid()) { if (typeof onDone === 'function') onDone(); return; }
+    try {
+      chrome.storage.local.get(['customFonts', 'backgroundImage'], function(localResult) {
+        try {
+          if (!isContextValid()) { if (typeof onDone === 'function') onDone(); return; }
+          const customFonts = (localResult && localResult.customFonts) || {};
+          const backgroundImage = localResult && localResult.backgroundImage;
+          
+          if (document.head && Object.keys(customFonts).length > 0) {
+            let fontFaceCSS = '';
+            Object.keys(customFonts).forEach(fontName => {
+              const font = customFonts[fontName];
+              const format = font.format === 'woff' ? 'woff' : font.format === 'woff2' ? 'woff2' : 'truetype';
+              fontFaceCSS += `
             @font-face {
               font-family: '${fontName}';
               src: url('${font.data}') format('${format}');
@@ -92,18 +110,23 @@
               font-style: normal;
             }
           `;
-        });
-        let fontStyleElement = document.getElementById('mod-uli-custom-fonts');
-        if (!fontStyleElement) {
-          fontStyleElement = document.createElement('style');
-          fontStyleElement.id = 'mod-uli-custom-fonts';
-          document.head.appendChild(fontStyleElement);
+            });
+            let fontStyleElement = document.getElementById('mod-uli-custom-fonts');
+            if (!fontStyleElement) {
+              fontStyleElement = document.createElement('style');
+              fontStyleElement.id = 'mod-uli-custom-fonts';
+              document.head.appendChild(fontStyleElement);
+            }
+            fontStyleElement.textContent = fontFaceCSS;
+          }
+          applyStylesInternal(backgroundImage, onDone);
+        } catch (e) {
+          if (typeof onDone === 'function') onDone();
         }
-        fontStyleElement.textContent = fontFaceCSS;
-      }
-      
-      applyStylesInternal(backgroundImage, onDone);
-    });
+      });
+    } catch (e) {
+      if (typeof onDone === 'function') onDone();
+    }
   }
   
   function applyStylesInternal(backgroundImage, onDone) {
@@ -2274,7 +2297,11 @@
 
   
   function loadBackgroundMusic() {
-    chrome.storage.local.get(['backgroundMusic'], function(result) {
+    if (!isContextValid()) return;
+    try {
+      chrome.storage.local.get(['backgroundMusic'], function(result) {
+        try {
+          if (!isContextValid()) return;
       const ref = result.backgroundMusic;
       
       function proceed(musicData, musicInfo) {
@@ -2535,7 +2562,9 @@
         return;
       }
       proceed(null, null);
-    });
+        } catch (e) { /* context invalidated */ }
+      });
+    } catch (e) { /* context invalidated */ }
   }
   
   function playBackgroundMusic() {
@@ -2892,31 +2921,42 @@
   }
 
   function applyCursor() {
-    chrome.storage.local.get(['cursor'], function(r) {
-      const c = r.cursor;
-      if (!c || !c.normalId) {
-        removeCursor();
-        return;
-      }
-      const size = c.size || 32;
-      setCursorSize(size);
-      moduliGetMedia(MODULI_STORES.IMAGES, c.normalId, function(_, item) {
-        if (!item || !item.data) {
-          removeCursor();
-          return;
-        }
-        cursorNormalData = item.data;
-        cursorClickingData = null;
-        if (c.clickingId) {
-          moduliGetMedia(MODULI_STORES.IMAGES, c.clickingId, function(_, clickItem) {
-            if (clickItem && clickItem.data) cursorClickingData = clickItem.data;
-            useCursorImages();
+    if (!isContextValid()) return;
+    try {
+      chrome.storage.local.get(['cursor'], function(r) {
+        try {
+          if (!isContextValid()) return;
+          const c = r && r.cursor;
+          if (!c || !c.normalId) {
+            removeCursor();
+            return;
+          }
+          const size = c.size || 32;
+          setCursorSize(size);
+          moduliGetMedia(MODULI_STORES.IMAGES, c.normalId, function(_, item) {
+            try {
+              if (!isContextValid()) return;
+              if (!item || !item.data) {
+                removeCursor();
+                return;
+              }
+              cursorNormalData = item.data;
+              cursorClickingData = null;
+              if (c.clickingId) {
+                moduliGetMedia(MODULI_STORES.IMAGES, c.clickingId, function(_, clickItem) {
+                  try {
+                    if (clickItem && clickItem.data) cursorClickingData = clickItem.data;
+                    useCursorImages();
+                  } catch (e) { /* context invalidated */ }
+                });
+              } else {
+                useCursorImages();
+              }
+            } catch (e) { /* context invalidated */ }
           });
-        } else {
-          useCursorImages();
-        }
+        } catch (e) { /* context invalidated */ }
       });
-    });
+    } catch (e) { /* context invalidated */ }
   }
 
   function useCursorImages() {
@@ -3245,8 +3285,327 @@
 
   document.addEventListener('click', function(e) {
     const link = e.target.closest('a');
-    if (link && (link.classList.contains('remote_nav') || link.href)) {
-      showLoadingOverlay();
+    const button = e.target.closest('button');
+    const clickable = link || button;
+    
+    if (!clickable) return;
+    
+    // Get the actual clicked element (might be a child of the link)
+    const actualTarget = e.target;
+    
+    // Check if we're on a library page
+    const isOnLibraryPage = window.location.href.includes('/library/') || window.location.href.includes('/router/library/');
+    
+    // Check for same-page navigation on library pages (Catalog, Calendar, Links, My Profile tabs, and control tabs)
+    if (isOnLibraryPage) {
+      const currentUrl = window.location.href.split('#')[0].split('?')[0];
+      const linkUrlRaw = (link && (link.getAttribute('href') || link.href)) || '';
+      const linkUrl = linkUrlRaw.split('#')[0].split('?')[0];
+      
+      // EXPLICIT: Check if clicked element or link is in bookstore_tabs (library header navigation)
+      const isInBookstoreTabs = (
+        (link && link.closest('#bookstore_tabs')) ||
+        (actualTarget && actualTarget.closest('#bookstore_tabs')) ||
+        (link && link.parentElement && link.parentElement.id === 'bookstore_tabs')
+      );
+      
+      // EXPLICIT: Check if it's a js-header-tab (library navigation tabs)
+      const isLibraryHeaderTab = (
+        (link && link.classList.contains('js-header-tab')) ||
+        (actualTarget && actualTarget.closest('.js-header-tab'))
+      );
+      
+      // Check if it's a library control tab (Search Resources, Browse Resources, Subjects)
+      const isLibraryControlTab = (
+        (link && (
+          link.classList.contains('currentControlTab') ||
+          link.closest('.currentControlTab') ||
+          link.closest('#controltabs')
+        )) ||
+        (actualTarget && (
+          actualTarget.closest('.currentControlTab') ||
+          actualTarget.closest('#controltabs')
+        ))
+      );
+      
+      // Check URL patterns for library navigation
+      const isLibraryUrl = linkUrlRaw && (
+        linkUrlRaw.includes('/library/catalog/') ||
+        linkUrlRaw.includes('/router/library/calendar/') ||
+        linkUrlRaw.includes('/router/library/linklists/') ||
+        linkUrlRaw.includes('/router/library/patrons/') ||
+        linkUrlRaw.includes('/library/')
+      );
+      
+      // If ANY of these conditions are true, skip overlay
+      if (isInBookstoreTabs || 
+          isLibraryHeaderTab || 
+          isLibraryControlTab || 
+          isLibraryUrl ||
+          (link && (linkUrl === currentUrl || linkUrl === '' || link.getAttribute('href') === '#' || link.getAttribute('href')?.startsWith('#'))) ||
+          (actualTarget && (actualTarget.closest('nav') || actualTarget.closest('.nav')))) {
+        setTimeout(function() { applyDirectoryImage(); }, 300);
+        return;
+      }
+    }
+    
+    // FIRST: Check for Calendar navigation links (Calendar, Invitations, Trash, Settings)
+    // This must be checked BEFORE the main condition to catch ALL calendar nav links
+    // Check if we're on a calendar page first
+    const isOnCalendarPage = window.location.href.includes('/calendar/') || window.location.href.includes('/router/calendar/');
+    
+    const linkHref = (link && (link.getAttribute('href') || link.href)) || '';
+    const linkText = (clickable && (clickable.textContent || '').trim().toLowerCase()) || '';
+    const actualText = (actualTarget && (actualTarget.textContent || '').trim().toLowerCase()) || '';
+    
+    // Comprehensive check for calendar navigation - check multiple ways
+    const isCalendarNav = (
+      // Check if clicked element or any parent is in calendar sidebar
+      actualTarget.closest('#calendar_side_links') ||
+      actualTarget.closest('ul#calendar_side_links') ||
+      clickable.closest('#calendar_side_links') ||
+      clickable.closest('ul#calendar_side_links') ||
+      // Check parent element IDs
+      (actualTarget.parentElement && (
+        actualTarget.parentElement.id === 'calendarLink' ||
+        actualTarget.parentElement.id === 'invitationsLink' ||
+        actualTarget.parentElement.id === 'trashLink' ||
+        actualTarget.parentElement.id === 'settingsLink'
+      )) ||
+      (clickable.parentElement && (
+        clickable.parentElement.id === 'calendarLink' ||
+        clickable.parentElement.id === 'invitationsLink' ||
+        clickable.parentElement.id === 'trashLink' ||
+        clickable.parentElement.id === 'settingsLink'
+      )) ||
+      // Check for calendar link classes
+      (link && link.classList.contains('js-calendar_link')) ||
+      (actualTarget.classList && actualTarget.classList.contains('js-calendar_link')) ||
+      // Check href patterns (more permissive)
+      (linkHref && (
+        linkHref.includes('/calendar/index.php') ||
+        (linkHref.includes('/router/calendar/') && !linkHref.includes('/router/calendar/event')) ||
+        (linkHref.includes('/calendar/') && !linkHref.includes('/calendar/event')) ||
+        linkHref.includes('view=WEEK') ||
+        linkHref.includes('view=TRASH') ||
+        linkHref.includes('view=SETTINGS') ||
+        linkHref.includes('view=MONTH') ||
+        linkHref.includes('view=DAY') ||
+        linkHref.includes('calendar/invitations') ||
+        linkHref.includes('/router/calendar/invitations')
+      )) ||
+      // Check text content (both from clickable and actual target)
+      (linkText === 'calendar' || linkText === 'invitations' || linkText === 'trash' || linkText === 'settings') ||
+      (actualText === 'calendar' || actualText === 'invitations' || actualText === 'trash' || actualText === 'settings') ||
+      // If on calendar page and clicking links in sidebar area, likely calendar nav
+      (isOnCalendarPage && (
+        actualTarget.closest('.side') ||
+        clickable.closest('.side') ||
+        (link && link.closest('.side')) ||
+        actualTarget.closest('[class*="side"]') ||
+        clickable.closest('[class*="side"]')
+      )) ||
+      // Additional check: if link text matches calendar nav terms and we're on calendar page
+      (isOnCalendarPage && link && (
+        linkText.includes('calendar') ||
+        linkText.includes('invitations') ||
+        linkText.includes('trash') ||
+        linkText.includes('settings')
+      ) && !linkHref.includes('/calendar/event')) ||
+      // Check for data-target attribute (common in AJAX navigation)
+      (link && link.hasAttribute('data-target') && isOnCalendarPage) ||
+      // Check if it's a remote_nav link on calendar page in sidebar
+      (link && link.classList.contains('remote_nav') && isOnCalendarPage && (
+        clickable.closest('.side') ||
+        clickable.closest('[class*="side"]') ||
+        actualTarget.closest('.side')
+      ))
+    );
+    
+    // If it's calendar navigation, skip overlay and return early
+    // Also add fallback: if on calendar page and clicking in left sidebar, exempt it
+    const isCalendarSidebarClick = isOnCalendarPage && (
+      actualTarget.closest('.side') ||
+      clickable.closest('.side') ||
+      (link && link.closest('.side')) ||
+      actualTarget.closest('[id*="calendar"]') ||
+      clickable.closest('[id*="calendar"]') ||
+      actualTarget.closest('ul') && actualTarget.closest('ul').id === 'calendar_side_links'
+    );
+    
+    // ULTRA-PERMISSIVE: If on calendar page and link has calendar view parameters, exempt it
+    const isCalendarViewLink = isOnCalendarPage && link && (
+      (linkHref && (
+        linkHref.includes('view=') ||
+        linkHref.includes('/calendar/') ||
+        linkHref.includes('/router/calendar/')
+      ) && !linkHref.includes('/calendar/event')) ||
+      // Even if no href, if text matches calendar nav terms, exempt it
+      (linkText === 'calendar' || linkText === 'invitations' || linkText === 'trash' || linkText === 'settings') ||
+      (actualText === 'calendar' || actualText === 'invitations' || actualText === 'trash' || actualText === 'settings')
+    );
+    
+    // FINAL FALLBACK: If on calendar page and clicking ANY link that's in a list item, exempt it
+    // Calendar navigation is typically in <ul><li><a> structure
+    const isAnyCalendarSidebarLink = isOnCalendarPage && link && (
+      actualTarget.closest('li') ||
+      clickable.closest('li') ||
+      (link.parentElement && link.parentElement.tagName === 'LI') ||
+      // Also check if it's inside any <ul> that's likely the sidebar
+      (actualTarget.closest('ul') && actualTarget.closest('ul').querySelector('a[href*="calendar"]')) ||
+      (clickable.closest('ul') && clickable.closest('ul').querySelector('a[href*="calendar"]'))
+    );
+    
+    if (isCalendarNav || isCalendarSidebarClick || isCalendarViewLink || isAnyCalendarSidebarLink) {
+      setTimeout(function() { applyDirectoryImage(); }, 300);
+      return;
+    }
+    
+    // Check if it's a link or button that might trigger navigation
+    if (clickable && ((link && (link.classList.contains('remote_nav') || link.href)) || button)) {
+      // Skip overlay for same-page navigation (hash links, same URL, etc.)
+      const currentUrl = window.location.href.split('#')[0];
+      const linkUrl = (link && link.href) ? link.href.split('#')[0] : '';
+      const isSamePage = link && (linkUrl === currentUrl || linkUrl === '' || link.getAttribute('href') === '#' || link.getAttribute('href')?.startsWith('#'));
+      
+      // Skip overlay for directory sub-navigation (Staff, Faculty, Students, Alumni)
+      const isDirectorySubNav = link && link.href && (
+        link.href.includes('/router/contacts/people/directory/staff') ||
+        link.href.includes('/router/contacts/people/directory/faculty') ||
+        link.href.includes('/router/contacts/people/directory/students') ||
+        link.href.includes('/router/contacts/people/directory/alumni') ||
+        link.href.includes('/people/directory/staff') ||
+        link.href.includes('/people/directory/faculty') ||
+        link.href.includes('/people/directory/students') ||
+        link.href.includes('/people/directory/alumni')
+      );
+      
+      // Skip overlay for profile sub-sections (Bulletin Board, Info, Schedule, Student, Campus Life, Financial)
+      // Check for control tabs or links that navigate to these sections
+      const isProfileSubSection = link && (
+        // Check if it's a control tab (used for profile sub-navigation)
+        link.classList.contains('currentControlTab') ||
+        link.closest('.currentControlTab') ||
+        link.closest('#controltabs') ||
+        // Check URL patterns for profile sub-sections
+        (link.href && (
+          (link.href.includes('/router/contacts/people/') || link.href.includes('/contacts/people/')) && (
+            link.href.includes('/bulletinboard') ||
+            link.href.includes('/info') ||
+            link.href.includes('/schedule') ||
+            link.href.includes('/student') ||
+            link.href.includes('/campuslife') ||
+            link.href.includes('/campus_life') ||
+            link.href.includes('/campus-life') ||
+            link.href.includes('/financial')
+          ) ||
+          // Also match if URL ends with these sections or contains them with /people/
+          link.href.endsWith('/schedule') ||
+          link.href.endsWith('/campuslife') ||
+          link.href.endsWith('/campus_life') ||
+          link.href.endsWith('/campus-life') ||
+          (link.href.includes('/schedule') && link.href.includes('/people/')) ||
+          (link.href.includes('/campuslife') && link.href.includes('/people/')) ||
+          (link.href.includes('/campus_life') && link.href.includes('/people/'))
+        ))
+      );
+      
+      // Skip overlay for My Courses dashboard and sub-navigation
+      const isMyCoursesNav = link && link.href && (
+        link.href.includes('/router/user/my_course_offerings/') ||
+        link.href.includes('/my_course_offerings/') ||
+        link.href.includes('/student/dashboard') ||
+        link.href.includes('/all_courses')
+      );
+      
+      // Skip overlay for Links page and similar fast navigation pages
+      const isLinksPage = link && link.href && (
+        link.href.includes('/router/linklists/') ||
+        link.href.includes('/linklists/')
+      );
+      
+      // Skip overlay for Files navigation (Inbox, Files, Shared, Search, Trash)
+      const isFilesNav = link && link.href && (
+        link.href.includes('/router/folders/') ||
+        link.href.includes('/folders/') ||
+        (link.classList.contains('folder') && link.classList.contains('remote_nav'))
+      );
+      
+      // Skip overlay for fast header navigation tabs
+      const isHeaderTab = link && (
+        link.classList.contains('js-header-tab') || 
+        link.closest('.js-header-tab') ||
+        (link.href && (
+          link.href.includes('/internal/common/home.php') ||
+          link.href.includes('/router/person/') ||
+          link.href.includes('/router/courseofferings/') ||
+          link.href.includes('/router/directory/') ||
+          link.href.includes('/router/dashboard/') ||
+          link.href.includes('/router/todos/') ||
+          link.href.includes('/router/groups/') ||
+          link.href.includes('/router/linklists/') ||
+          link.href.includes('/router/forms/') ||
+          link.href.includes('/router/bulletinboard/') ||
+          link.href.includes('/router/info/') ||
+          link.href.includes('/router/schedule/') ||
+          link.href.includes('/router/student/') ||
+          link.href.includes('/router/campuslife/') ||
+          link.href.includes('/router/financial/') ||
+          link.href.includes('/router/staff/') ||
+          link.href.includes('/router/faculty/') ||
+          link.href.includes('/router/students/') ||
+          link.href.includes('/router/alumni/')
+        ))
+      );
+      
+      // Skip overlay for dialog links, in-page actions, dropdowns, and export/print actions
+      const clickableOnClick = clickable ? (clickable.getAttribute('onclick') || '') : '';
+      const isDialogOrInPageAction = clickable && (
+        (link && link.classList.contains('dialog')) ||
+        (link && link.hasAttribute('data-dialog-title')) ||
+        (link && link.getAttribute('data-dialog-title')) ||
+        clickableOnClick.includes('dialog') ||
+        clickableOnClick.includes('showAddEvent') ||
+        clickableOnClick.includes('showOverflows') ||
+        clickableOnClick.includes('showCalendarOptions') ||
+        clickableOnClick.includes('showAddSharedCalendar') ||
+        (linkHref && (
+          linkHref.includes('/router/calendar/show_calendar_options') ||
+          linkHref.includes('/router/calendar/show_add_shared_calendar') ||
+          linkHref.includes('/router/notifications/') ||
+          linkHref.includes('/router/myprofile/settings/') ||
+          linkHref.includes('/router/logins/logout')
+        )) ||
+        clickable.closest('.dd-wrap') ||
+        clickable.closest('.drop-down') ||
+        clickable.closest('[role="menu"]') ||
+        clickable.closest('[role="menuitem"]')
+      );
+      
+      // Skip overlay for export/print actions (typically open new tab/download, not visible page transition)
+      const isExportOrPrint = clickable && (
+        (linkHref && (
+          linkHref.includes('/calendar/exportcal.php') ||
+          linkHref.includes('/download')
+        )) ||
+        clickableOnClick.includes('print') ||
+        clickableOnClick.includes('export') ||
+        (link && link.classList.contains('js-print'))
+      );
+      
+      // Skip overlay for calendar event links that open dialogs (but NOT actual event page navigation)
+      // Event links with "dialog" class or data-dialog-title open dialogs, not full page loads
+      const isCalendarEventDialog = link && linkHref && (
+        linkHref.includes('/calendar/event') &&
+        (link.classList.contains('dialog') ||
+         link.hasAttribute('data-dialog-title') ||
+         link.getAttribute('data-dialog-title') ||
+         clickableOnClick.includes('dialog'))
+      );
+      
+      if (!isHeaderTab && !isSamePage && !isDirectorySubNav && !isProfileSubSection && !isMyCoursesNav && !isLinksPage && !isFilesNav && !isDialogOrInPageAction && !isExportOrPrint && !isCalendarEventDialog) {
+        showLoadingOverlay();
+      }
       setTimeout(function() { applyDirectoryImage(); }, 300);
     }
   }, true);
