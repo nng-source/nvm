@@ -16,6 +16,52 @@
       else cb(null, r && r.item);
     });
   }
+
+  // Black loading overlay – covers page until our styles are applied (avoids Populi flash during nav)
+  let loadingOverlay = null;
+  let loadingOverlayHideTimer = null;
+  const LOADING_OVERLAY_MAX_MS = 3000;
+
+  function ensureLoadingOverlay() {
+    if (loadingOverlay) return loadingOverlay;
+    const el = document.createElement('div');
+    el.id = 'mod-uli-loading-overlay';
+    el.style.cssText = 'position:fixed;inset:0;background:#000;z-index:2147483646;pointer-events:auto;cursor:none;';
+    const root = document.body || document.documentElement;
+    if (root) root.appendChild(el);
+    loadingOverlay = el;
+    return el;
+  }
+
+  function showLoadingOverlay() {
+    const el = ensureLoadingOverlay();
+    el.style.display = '';
+    el.style.visibility = 'visible';
+    el.style.opacity = '1';
+    if (loadingOverlayHideTimer) {
+      clearTimeout(loadingOverlayHideTimer);
+      loadingOverlayHideTimer = null;
+    }
+    loadingOverlayHideTimer = setTimeout(function() {
+      loadingOverlayHideTimer = null;
+      hideLoadingOverlay();
+    }, LOADING_OVERLAY_MAX_MS);
+  }
+
+  function hideLoadingOverlay() {
+    if (loadingOverlayHideTimer) {
+      clearTimeout(loadingOverlayHideTimer);
+      loadingOverlayHideTimer = null;
+    }
+    if (!loadingOverlay) return;
+    loadingOverlay.style.display = 'none';
+    loadingOverlay.style.visibility = 'hidden';
+    loadingOverlay.style.opacity = '0';
+  }
+
+  if (typeof document !== 'undefined' && document.documentElement) {
+    showLoadingOverlay();
+  }
   
   // Background music player - declare at top level
   let backgroundAudio = null;
@@ -27,14 +73,13 @@
   let clickSoundCooldown = 0; // Cooldown in milliseconds
   let lastClickSoundTime = 0; // Timestamp of last click sound play
 
-  // Load saved preferences and apply them
-  function applyStyles() {
-    // First, load custom fonts and background image from local storage
+  // Load saved preferences and apply them. Optional onDone() called when styles are applied.
+  function applyStyles(onDone) {
     chrome.storage.local.get(['customFonts', 'backgroundImage'], function(localResult) {
       const customFonts = localResult.customFonts || {};
       const backgroundImage = localResult.backgroundImage;
       
-      if (Object.keys(customFonts).length > 0) {
+      if (document.head && Object.keys(customFonts).length > 0) {
         let fontFaceCSS = '';
         Object.keys(customFonts).forEach(fontName => {
           const font = customFonts[fontName];
@@ -48,8 +93,6 @@
             }
           `;
         });
-        
-        // Inject @font-face rules
         let fontStyleElement = document.getElementById('mod-uli-custom-fonts');
         if (!fontStyleElement) {
           fontStyleElement = document.createElement('style');
@@ -59,12 +102,11 @@
         fontStyleElement.textContent = fontFaceCSS;
       }
       
-      // Now apply all other styles (pass backgroundImage to the function)
-      applyStylesInternal(backgroundImage);
+      applyStylesInternal(backgroundImage, onDone);
     });
   }
   
-  function applyStylesInternal(backgroundImage) {
+  function applyStylesInternal(backgroundImage, onDone) {
     chrome.storage.sync.get([
       'headerColor',
       'headerTextColor',
@@ -892,7 +934,11 @@
 
       // Custom header color
       if (result.headerColor) {
-        css += `.header { background-color: ${result.headerColor} !important; }`;
+        css += `
+          .header { background-color: ${result.headerColor} !important; }
+          .file-viewer-controls { background-color: ${result.headerColor} !important; }
+          .document_viewer_controls { background-color: ${result.headerColor} !important; }
+        `;
       }
 
       // Custom header text color
@@ -1161,6 +1207,19 @@
         }
         li.clear ul,
         li.clear ul li {
+          background-color: transparent !important;
+          background: transparent !important;
+        }
+      `;
+
+      // Library catalog: controltabs nav + searchbox – transparent backgrounds
+      css += `
+        #controltabs,
+        #searchbox,
+        #searchbox .select,
+        #searchbox form,
+        #searchbox form label,
+        #searchbox .go-button {
           background-color: transparent !important;
           background: transparent !important;
         }
@@ -1487,6 +1546,7 @@
             `;
           }
           styleElement.textContent = css;
+          if (onDone) { onDone(); onDone = null; }
         }
         if (bg && bg.data) {
           useImage(bg.data);
@@ -1711,7 +1771,7 @@
       }, 500);
     });
   } else {
-    applyStyles();
+    applyStyles(hideLoadingOverlay);
     applyDirectoryImage();
     // Load music after a short delay to ensure page is ready
       setTimeout(function() {
@@ -1809,18 +1869,34 @@
     }
   });
 
-  // Watch for dynamic content changes
-  const observer = new MutationObserver(function(mutations) {
-    applyStyles();
+  // Debounced batch run after DOM changes (navigation, etc.). Avoids hundreds of
+  // applyStyles/etc. runs during AJAX nav (home/files/calendar/library) which caused lag and flash.
+  let navDebounceTimer = null;
+  const NAV_DEBOUNCE_MS = 50;
+
+  function runAfterNavSettles() {
+    applyStyles(hideLoadingOverlay);
     makeLogoClickable();
     makeHeaderTextClickable();
     applyLogoImage();
     applyCursor();
-    // Re-check directory image on content changes (in case page loads dynamically)
-    // Only check if URL suggests we might be on directory page
     if (isDirectoryPage()) {
       applyDirectoryImage();
     }
+  }
+
+  function scheduleNavBatch() {
+    if (navDebounceTimer) clearTimeout(navDebounceTimer);
+    navDebounceTimer = setTimeout(function() {
+      navDebounceTimer = null;
+      requestAnimationFrame(function() {
+        runAfterNavSettles();
+      });
+    }, NAV_DEBOUNCE_MS);
+  }
+
+  const observer = new MutationObserver(function() {
+    scheduleNavBatch();
   });
 
   // Wait for body to exist before observing
@@ -1925,7 +2001,11 @@
         if (!result.logoImage && !logoLoadInProgress) {
           // No logo set, load default
           logoLoadInProgress = true;
-          const logoUrl = chrome.runtime.getURL('UatxFixed.png');
+          let logoUrl = null;
+          try {
+            if (isContextValid()) logoUrl = chrome.runtime.getURL('UatxFixed.png');
+          } catch (e) { logoUrl = null; }
+          if (!logoUrl) { logoLoadInProgress = false; return; }
           fetch(logoUrl)
             .then(response => {
               // Check if this request is still valid
@@ -2760,7 +2840,7 @@
     cursorClickingImg.setAttribute('aria-hidden', 'true');
     cursorOverlay.appendChild(cursorNormalImg);
     cursorOverlay.appendChild(cursorClickingImg);
-    cursorOverlay.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2147483647;overflow:hidden;';
+    cursorOverlay.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2147483645;overflow:hidden;';
     cursorNormalImg.style.cssText = 'position:fixed;left:0;top:0;width:' + cursorSizePx + 'px;height:auto;max-width:' + cursorSizePx + 'px;max-height:' + cursorSizePx + 'px;object-fit:contain;pointer-events:none;display:block;';
     cursorClickingImg.style.cssText = 'position:fixed;left:0;top:0;width:' + cursorSizePx + 'px;height:auto;max-width:' + cursorSizePx + 'px;max-height:' + cursorSizePx + 'px;object-fit:contain;pointer-events:none;display:none;';
     if (document.body) {
@@ -2890,23 +2970,33 @@
   }
 
   // Listen for messages from popup
-  chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
-    if (request.action === 'loadMusic') {
-      if (request.musicData) {
-        // Popup already set ref in storage; optionally update enabled/volume from message
-        chrome.storage.local.get(['backgroundMusic'], function(r) {
+  try {
+    chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
+      try {
+        if (!isContextValid()) { try { sendResponse({ success: false }); } catch (_) {} return false; }
+        if (request.action === 'loadMusic') {
+          if (request.musicData) {
+            try {
+              // Popup already set ref in storage; optionally update enabled/volume from message
+              chrome.storage.local.get(['backgroundMusic'], function(r) {
+                try {
+                  if (!isContextValid()) { try { sendResponse({ success: true }); } catch (_) {} return; }
           const ref = r.backgroundMusic || {};
           if (request.musicEnabled !== undefined) ref.enabled = request.musicEnabled;
           if (request.musicVolume !== undefined) ref.volume = request.musicVolume;
-          chrome.storage.local.set({ backgroundMusic: ref }, function() {
-            loadBackgroundMusic();
+                  chrome.storage.local.set({ backgroundMusic: ref }, function() {
+                    try {
+                      if (isContextValid()) loadBackgroundMusic();
+                      try { sendResponse({success: true}); } catch (_) {}
+                    } catch (e) { try { sendResponse({success: true}); } catch (_) {} }
+                  });
+                } catch (e) { try { sendResponse({success: true}); } catch (_) {} }
+              });
+            } catch (e) { try { sendResponse({success: true}); } catch (_) {} return true; }
+            return true; // Keep channel open for async
+          } else {
             sendResponse({success: true});
-          });
-        });
-        return true; // Keep channel open for async
-      } else {
-        sendResponse({success: true});
-      }
+          }
     } else if (request.action === 'playMusic') {
       console.log('Mod-uli: Play music message received');
       // Check if music is enabled in storage - explicitly check for true
@@ -3118,9 +3208,14 @@
       }
       sendResponse({success: true});
     }
+      } catch (e) {
+        try { sendResponse({ success: false }); } catch (_) {}
+        return false;
+      }
     // For synchronous handlers, return false
     return false;
   });
+  } catch (e) { /* Extension context invalidated during listener registration */ }
 
   // Apply logo clickability when DOM is ready
   if (document.readyState === 'loading') {
@@ -3139,31 +3234,20 @@
     const currentUrl = window.location.href;
     if (currentUrl !== lastUrl) {
       lastUrl = currentUrl;
-      // URL changed, check if we need to show/hide directory image
-      setTimeout(function() {
-        applyDirectoryImage();
-      }, 500); // Small delay to ensure page has loaded
+      setTimeout(function() { applyDirectoryImage(); }, 200);
     }
   };
-  
-  // Check URL changes periodically (for AJAX navigation)
-  setInterval(checkUrlChange, 1000);
-  
-  // Also listen for popstate (browser back/forward)
+
+  setInterval(checkUrlChange, 800);
   window.addEventListener('popstate', function() {
-    setTimeout(function() {
-      applyDirectoryImage();
-    }, 500);
+    setTimeout(function() { applyDirectoryImage(); }, 200);
   });
-  
-  // Listen for clicks on links (Populi uses remote_nav class for AJAX navigation)
+
   document.addEventListener('click', function(e) {
     const link = e.target.closest('a');
     if (link && (link.classList.contains('remote_nav') || link.href)) {
-      // Link clicked, check after a delay if we're on directory page
-      setTimeout(function() {
-        applyDirectoryImage();
-      }, 1000);
+      showLoadingOverlay();
+      setTimeout(function() { applyDirectoryImage(); }, 300);
     }
   }, true);
   } else {

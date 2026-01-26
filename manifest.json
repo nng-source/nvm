@@ -3,6 +3,11 @@
   "name": "Mod-uli",
   "version": "1.0.0",
   "description": "Customize the aesthetics of the Populi website with multiple theme options",
+  "icons": {
+    "16": "moduli_logo.png",
+    "48": "moduli_logo.png",
+    "128": "moduli_logo.png"
+  },
   "permissions": [
     "storage",
     "activeTab",
