@@ -1591,59 +1591,65 @@
       console.log('Mod-uli: User interaction detected, enabling audio');
       
       // Force reload music if it exists but isn't loading
-      chrome.storage.local.get(['backgroundMusic', 'savedMusic'], function(result) {
-        // Check if music is enabled and get data
-        let musicEnabled = false;
-        let musicData = null;
-        
-        if (result.backgroundMusic) {
-          if (result.backgroundMusic.id && result.savedMusic && result.savedMusic[result.backgroundMusic.id]) {
-            musicEnabled = result.savedMusic[result.backgroundMusic.id].enabled === true;
-            musicData = result.savedMusic[result.backgroundMusic.id].data;
-          } else if (result.backgroundMusic.data) {
-            musicEnabled = result.backgroundMusic.enabled === true;
-            musicData = result.backgroundMusic.data;
-          }
-        }
-        
-        if (musicEnabled && musicData) {
-          console.log('Mod-uli: User interaction - music enabled, forcing load and play');
-          
-          // If audio exists but readyState is 0, reload it with user interaction context
-          if (backgroundAudio) {
-            if (backgroundAudio.readyState === 0) {
-              console.log('Mod-uli: Audio readyState is 0, forcing reload after user interaction');
-              backgroundAudio.src = musicData;
-              backgroundAudio.load();
-              
-              // Wait for it to load, then play
-              const waitAndPlay = function() {
-                if (backgroundAudio.readyState >= 2) {
-                  console.log('Mod-uli: Audio ready after reload, playing');
-                  playBackgroundMusic();
-                } else {
-                  setTimeout(waitAndPlay, 200);
-                }
-              };
-              setTimeout(waitAndPlay, 500);
-            } else {
-              console.log('Mod-uli: Audio ready, playing immediately');
-              playBackgroundMusic();
-            }
-          } else {
-            // Audio doesn't exist, load it
-            console.log('Mod-uli: No audio element, loading...');
-            loadBackgroundMusic();
-            setTimeout(function() {
-              if (backgroundAudio) {
-                playBackgroundMusic();
+      if (!isContextValid()) return;
+      try {
+        chrome.storage.local.get(['backgroundMusic', 'savedMusic'], function(result) {
+          try {
+            if (!isContextValid()) return;
+            // Check if music is enabled and get data
+            let musicEnabled = false;
+            let musicData = null;
+            
+            if (result.backgroundMusic) {
+              if (result.backgroundMusic.id && result.savedMusic && result.savedMusic[result.backgroundMusic.id]) {
+                musicEnabled = result.savedMusic[result.backgroundMusic.id].enabled === true;
+                musicData = result.savedMusic[result.backgroundMusic.id].data;
+              } else if (result.backgroundMusic.data) {
+                musicEnabled = result.backgroundMusic.enabled === true;
+                musicData = result.backgroundMusic.data;
               }
-            }, 1000);
-          }
-        } else {
-          console.log('Mod-uli: Cannot play - enabled:', musicEnabled, 'has data:', !!musicData);
-        }
-      });
+            }
+            
+            if (musicEnabled && musicData) {
+              console.log('Mod-uli: User interaction - music enabled, forcing load and play');
+              
+              // If audio exists but readyState is 0, reload it with user interaction context
+              if (backgroundAudio) {
+                if (backgroundAudio.readyState === 0) {
+                  console.log('Mod-uli: Audio readyState is 0, forcing reload after user interaction');
+                  backgroundAudio.src = musicData;
+                  backgroundAudio.load();
+                  
+                  // Wait for it to load, then play
+                  const waitAndPlay = function() {
+                    if (backgroundAudio.readyState >= 2) {
+                      console.log('Mod-uli: Audio ready after reload, playing');
+                      playBackgroundMusic();
+                    } else {
+                      setTimeout(waitAndPlay, 200);
+                    }
+                  };
+                  setTimeout(waitAndPlay, 500);
+                } else {
+                  console.log('Mod-uli: Audio ready, playing immediately');
+                  playBackgroundMusic();
+                }
+              } else {
+                // Audio doesn't exist, load it
+                console.log('Mod-uli: No audio element, loading...');
+                loadBackgroundMusic();
+                setTimeout(function() {
+                  if (backgroundAudio) {
+                    playBackgroundMusic();
+                  }
+                }, 1000);
+              }
+            } else {
+              console.log('Mod-uli: Cannot play - enabled:', musicEnabled, 'has data:', !!musicData);
+            }
+          } catch (e) { /* context invalidated */ }
+        });
+      } catch (e) { /* context invalidated */ }
     }
   };
   

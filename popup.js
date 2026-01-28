@@ -261,7 +261,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const theme = themes[index];
     const themeDisplay = document.getElementById('themeCurrent');
     themeDisplay.textContent = theme.label;
-    themeDisplay.dataset.theme = theme.value || 'default';
+    themeDisplay.dataset.theme = theme.value || 'light';
     
     // Save theme first, then clear custom settings (preserve theme during clear)
     saveSetting('theme', theme.value);
@@ -1900,6 +1900,13 @@ document.addEventListener('DOMContentLoaded', function() {
       'borderRadius',
       'spacing'
     ], function(result) {
+      // Migrate 'default' theme to 'light' if it exists
+      if (result.theme === 'default') {
+        chrome.storage.sync.set({ theme: 'light' }, function() {
+          result.theme = 'light';
+        });
+      }
+      
       // Set current theme index and display
       const themeValue = result.theme || 'light'; // Default to light if no theme set
       const index = themes.findIndex(t => t.value === themeValue);
@@ -1908,6 +1915,11 @@ document.addEventListener('DOMContentLoaded', function() {
       const themeDisplay = document.getElementById('themeCurrent');
       themeDisplay.textContent = theme.label;
       themeDisplay.dataset.theme = theme.value || 'light';
+      
+      // If no theme was set, save 'light' as the default
+      if (!result.theme) {
+        chrome.storage.sync.set({ theme: 'light' });
+      }
 
       // Set color inputs
       if (result.headerColor) document.getElementById('headerColor').value = result.headerColor;
@@ -1995,8 +2007,12 @@ document.addEventListener('DOMContentLoaded', function() {
           musicEnabled = localResult.backgroundMusic.enabled === true;
           musicVolume = localResult.backgroundMusic.volume !== undefined ? localResult.backgroundMusic.volume : 0.5;
         }
+        // Migrate 'default' theme to 'light' if it exists
+        const themeValue = (result.theme === 'default' || !result.theme) ? 'light' : result.theme;
+        
         const presetData = {
           ...result,
+          theme: themeValue, // Ensure 'default' is converted to 'light'
           hasBackgroundImage: !!(localResult.backgroundImage && (localResult.backgroundImage.id || localResult.backgroundImage.data)),
           hasBackgroundMusic: !!localResult.backgroundMusic,
           hasClickSound: !!(localResult.clickSound && (localResult.clickSound.id || localResult.clickSound.data)),
@@ -2137,7 +2153,10 @@ document.addEventListener('DOMContentLoaded', function() {
       chrome.storage.sync.remove(allSettingsToClear, function() {
         // Now apply all settings from preset
         const settingsToApply = {};
-        if (preset.theme !== undefined) settingsToApply.theme = preset.theme;
+        if (preset.theme !== undefined) {
+          // Migrate 'default' theme to 'light' if it exists in preset
+          settingsToApply.theme = (preset.theme === 'default') ? 'light' : preset.theme;
+        }
         if (preset.headerColor !== undefined) settingsToApply.headerColor = preset.headerColor;
         if (preset.headerTextColor !== undefined) settingsToApply.headerTextColor = preset.headerTextColor;
         if (preset.backgroundColor !== undefined) settingsToApply.backgroundColor = preset.backgroundColor;
@@ -2194,7 +2213,8 @@ document.addEventListener('DOMContentLoaded', function() {
                   updateLogoImageInfo();
                   updateCursorInfo();
                   if (preset.theme !== undefined) {
-                    const themeValue = preset.theme || 'light'; // Default to light if no theme set
+                    // Migrate 'default' theme to 'light' if it exists in preset
+                    let themeValue = preset.theme === 'default' ? 'light' : (preset.theme || 'light');
                     const idx = themes.findIndex(function(t) { return t.value === themeValue; });
                     if (idx >= 0) {
                       currentThemeIndex = idx;
